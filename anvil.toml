@@ -1,0 +1,16 @@
+[package]
+name = "desktop"
+version = "0.1.0"
+ferron = ">=0.11.0-alpha.5"
+license = "MIT"
+ffi = true
+
+[dependencies]
+glfw = { path = "../../libs/glfw" }
+vulkan = { path = "../../libs/vulkan" }
+vkx = { path = "../vkx" }
+draw = { path = "../draw" }
+ui = { path = "../ui" }
+ui_text = { path = "../ui_text" }
+ui_vk = { path = "../ui_vk" }
+ui_glfw = { path = "../ui_glfw" }

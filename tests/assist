@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../examples/mixer"
+unset FERREBAR_TEST_SWAY WAYLAND_DISPLAY WAYLAND_SOCKET NO_AT_BRIDGE
+export XDG_SESSION_TYPE=x11 GIO_USE_VFS=local GSETTINGS_BACKEND=memory GTK_IM_MODULE=gtk-im-context-simple
+exec timeout 45 dbus-run-session -- xvfb-run -a bash -ec '
+ export AT_SPI_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+ /usr/lib/at-spi2-registryd &
+ registry=$!
+ trap "kill $registry 2>/dev/null || true" EXIT
+ python3 ../../tests/assist.py
+'

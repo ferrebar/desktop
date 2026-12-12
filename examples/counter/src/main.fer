@@ -1,0 +1,52 @@
+use std.env.Env
+use desktop.{run, WindowSpec, Failure}
+use ui.view.View
+use ui.style.{Theme, Style}
+use ui.motion.{Motion, Property}
+
+type Msg = | Add | Reset
+
+struct Counter {
+  clicks: Int
+}
+
+fn render(model: Counter, cx: mut View[Msg]) -> Unit {
+  let theme = Theme.light()
+  let button = Style.new().width(124).height(44).size(16).radius(12)
+    .surface(theme.control).ink(theme.ink)
+    .hover(Style.new().surface(theme.hover).lift(2))
+    .pressed(Style.new().surface(theme.pressed).translate(0, 1))
+    .transition(Property.Background, Motion.out(130))
+    .transition(Property.TranslateY, Motion.out(100))
+  cx.column("panel", Style.new().fill().center().gap(18))
+  cx.label("{model.clicks}", Style.new().size(48).ink(theme.ink))
+  cx.row("actions", Style.new().gap(12).center())
+  cx.button("add", "Add one", Msg.Add, button)
+  cx.button("reset", "Reset", Msg.Reset, button)
+  cx.end()
+  cx.end()
+}
+
+fn update(model: mut Counter, msg: Msg) -> Unit {
+  match msg {
+    Add => model.clicks += 1
+    Reset => model.clicks = 0
+  }
+}
+
+fn main(env: Env) -> Result[Unit, Failure] {
+  let spec = WindowSpec.new("Counter Window", 400, 250)
+  let result = run(env, spec, Counter { clicks: 0 }, render, update)?
+  env.console.print("Count: {result.model.clicks}")
+  return Ok(Unit)
+}
+
+#[test("updates once per message and resets")]
+fn count() -> Unit {
+  var model = Counter { clicks: 0 }
+  update(mut model, Msg.Add)
+  update(mut model, Msg.Add)
+  expect.equal(model.clicks, 2)
+  update(mut model, Msg.Reset)
+  expect.equal(model.clicks, 0)
+}

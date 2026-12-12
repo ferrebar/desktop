@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target/tmp
+cc -Wall -Wextra -Werror -g native/*.c tests/platform.c $(pkg-config --cflags --libs gtk+-3.0 atk-bridge-2.0 glfw3 x11) -o target/tmp/platform
+unset WAYLAND_DISPLAY WAYLAND_SOCKET NO_AT_BRIDGE
+export GIO_USE_VFS=local GSETTINGS_BACKEND=memory XDG_SESSION_TYPE=x11 GTK_IM_MODULE=gtk-im-context-simple G_DEBUG=fatal-warnings
+exec dbus-run-session -- xvfb-run -a bash -ec '
+  export AT_SPI_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+  /usr/lib/at-spi2-registryd &
+  target/tmp/platform --atspi &
+  pid=$!
+  python3 tests/access.py || { wait "$pid"; exit 1; }
+  wait "$pid"
+'

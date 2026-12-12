@@ -1,0 +1,198 @@
+// All pointers remain on the GLFW main thread. Release Services before Window.
+use std.ffi.{CStr, Ptr}
+use glfw.window.Window
+use glfw.library.Glfw
+use glfw.error.GlfwError
+
+opaque type Platform
+
+extern "C" {
+  fn ferrebar_window_hints() -> Unit
+  fn ferrebar_access_data(p: Ptr[Platform]) -> Ptr[u8]
+  fn ferrebar_mark_cursor(p: Ptr[Platform]) -> i32
+  fn ferrebar_access_selection(p: Ptr[Platform], key: CStr, anchor: i32, caret: i32) -> Unit
+  fn ferrebar_wait(p: Ptr[Platform], seconds: f64) -> Unit
+  fn ferrebar_platform_open(window: usize, title: CStr) -> Ptr[Platform]
+  fn ferrebar_platform_close(p: Ptr[Platform]) -> Unit
+  fn ferrebar_platform_dirty(p: Ptr[Platform]) -> i32
+  fn ferrebar_scale(p: Ptr[Platform]) -> f32
+  fn ferrebar_cursor(p: Ptr[Platform], kind: i32) -> Unit
+  fn ferrebar_clipboard(p: Ptr[Platform]) -> Ptr[u8]
+  fn ferrebar_copy(p: Ptr[Platform], text: CStr) -> Unit
+  fn ferrebar_ime_reset(p: Ptr[Platform]) -> Unit
+  fn ferrebar_ime_rect(p: Ptr[Platform], active: i32, x: i32, y: i32, w: i32, h: i32) -> Unit
+  fn ferrebar_ime_key(p: Ptr[Platform], scan: i32, press: i32, mods: i32) -> i32
+  fn ferrebar_preedit(p: Ptr[Platform]) -> Ptr[u8]
+  fn ferrebar_commit(p: Ptr[Platform]) -> Ptr[u8]
+  fn ferrebar_commit_clear(p: Ptr[Platform]) -> Unit
+  fn ferrebar_access_active() -> i32
+  fn ferrebar_access_begin(p: Ptr[Platform]) -> Unit
+  fn ferrebar_access_item(
+    p: Ptr[Platform],
+    key: CStr,
+    parent: CStr,
+    generation: i32,
+    role: i32,
+    name: CStr,
+    value: CStr,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    flags: i32
+  ) -> Unit
+  fn ferrebar_access_end(p: Ptr[Platform]) -> Unit
+  fn ferrebar_access_front(p: Ptr[Platform]) -> Ptr[u8]
+  fn ferrebar_access_pop(p: Ptr[Platform]) -> Unit
+}
+
+/// Initialize GLFW before creating desktop sessions so the UI owns the accessibility root.
+pub fn open_windows() -> Result[Glfw, GlfwError] {
+  ferrebar_window_hints()
+  return Glfw.init()
+}
+
+#[foreign_resource(close = release)]
+pub struct Services {
+  p: Ptr[Platform],
+}
+
+fn release(s: Services) -> Unit {
+  ferrebar_platform_close(s.p)
+}
+
+fn read(ptr: Ptr[u8]) -> String {
+  if ptr.is_null() {
+    return ""
+  }
+  return String.from_c(ptr).unwrap_or("")
+}
+
+fn integer(v: Int) -> i32 {
+  return v.try_to_i32().unwrap_or(0i32)
+}
+
+impl Services {
+  /// One adapter per window. Destroy it on the same thread before closing that window.
+  pub fn attach(window: Window, title: String) -> Result[Services, String] {
+    let p = ferrebar_platform_open(window.address(), title)
+    if p.is_null() {
+      return Err("window already has an adapter")
+    }
+    return Ok(Services { p: p })
+  }
+
+  pub fn wait(self, seconds: f64) -> Unit {
+    ferrebar_wait(self.p, seconds.clamp(0.001, 60.0))
+  }
+  pub fn dirty(self) -> Bool {
+    return ferrebar_platform_dirty(self.p)!=0i32
+  }
+  pub fn scale(self) -> f32 {
+    return ferrebar_scale(self.p)
+  }
+  pub fn cursor(self, kind: Int) -> Unit {
+    ferrebar_cursor(self.p, integer(kind))
+  }
+  pub fn clipboard(self) -> String {
+    return read(ferrebar_clipboard(self.p))
+  }
+  pub fn copy(self, text: String) -> Unit {
+    ferrebar_copy(self.p, text)
+  }
+  pub fn cancel(self) -> Unit {
+    ferrebar_ime_reset(self.p)
+  }
+  pub fn caret(self, enabled: Bool, x: Int, y: Int, w: Int, h: Int) -> Unit {
+    ferrebar_ime_rect(
+      self.p,
+      if enabled {
+        1i32
+      } else {
+        0i32
+      },
+      integer(x),
+      integer(y),
+      integer(w),
+      integer(h)
+    )
+  }
+  pub fn filter(self, scancode: Int, down: Bool, mods: Int) -> Bool {
+    return ferrebar_ime_key(self.p, integer(scancode), if down {
+      1i32
+    } else {
+      0i32
+    }, integer(mods))!=0i32
+  }
+  pub fn preedit(self) -> String {
+    return read(ferrebar_preedit(self.p))
+  }
+  pub fn committed(self) -> String {
+    let result = read(ferrebar_commit(self.p))
+    ferrebar_commit_clear(self.p)
+    return result
+  }
+  pub fn accessible(self) -> Bool {
+    return ferrebar_access_active()!=0i32
+  }
+  pub fn begin(self) -> Unit {
+    ferrebar_access_begin(self.p)
+  }
+  pub fn item(
+    self,
+    key: String,
+    parent: String,
+    generation: Int,
+    role: Int,
+    name: String,
+    value: String,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    flags: Int
+  ) -> Unit {
+    ferrebar_access_item(
+      self.p,
+      key,
+      parent,
+      integer(generation),
+      integer(role),
+      name,
+      value,
+      integer(x),
+      integer(y),
+      integer(w),
+      integer(h),
+      integer(flags)
+    )
+  }
+  pub fn end(self) -> Unit {
+    ferrebar_access_end(self.p)
+  }
+  pub fn mark_cursor(self, text: String) -> Int {
+    let target = Int.from(ferrebar_mark_cursor(self.p))
+    var total = 0
+    var result = 0
+    for cluster in text.graphemes() {
+      if total>=target {
+        break
+      }
+      total += cluster.code_points().len()
+      result += 1
+    }
+    return result
+  }
+  pub fn selection(self, key: String, anchor: Int, cursor: Int) -> Unit {
+    ferrebar_access_selection(self.p, key, integer(anchor), integer(cursor))
+  }
+  pub fn action(self) -> Option[Tuple[String, String]] {
+    let ptr = ferrebar_access_front(self.p)
+    if ptr.is_null() {
+      return None
+    }
+    let result = (read(ptr), read(ferrebar_access_data(self.p)))
+    ferrebar_access_pop(self.p)
+    return Some(result)
+  }
+}

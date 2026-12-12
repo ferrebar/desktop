@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target/tmp examples/mixer/target/tmp
+(
+  cd examples/mixer
+  TMPDIR="$PWD/target/tmp" anvil build --release --locked
+)
+work=$(mktemp -d "$PWD/target/tmp/package.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+dest="$work/mixdesk-linux"
+mkdir -p "$dest/licenses" "$dest/examples/"{counter,mixer}
+install -m755 examples/mixer/target/mixdesk "$dest/mixdesk"
+cp LICENSE README.md "$dest/"
+cp examples/mixer/mixer.png "$dest/examples/mixer/"
+cp examples/counter/counter.png "$dest/examples/counter/"
+for pkg in ../{audio,draw,mixer,ui,ui_glfw,ui_text,ui_vk,vkx} ../../libs/{glfw,vulkan}; do
+  cp "$pkg/LICENSE" "$dest/licenses/${pkg##*/}.txt"
+done
+archive="mixdesk-linux-$(uname -m).tar.gz"
+tar -C "$work" -czf "$work/$archive" mixdesk-linux
+mv "$work/$archive" target/
+echo "Wrote target/$archive"

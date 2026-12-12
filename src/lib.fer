@@ -1,0 +1,331 @@
+// Linux desktop host. The game adapter can use ui_vk directly.
+use std.env.Env
+use std.time.{Instant, Duration}
+use draw.Color
+use glfw.input.{Key, Action}
+use glfw.window.{Window, Event}
+use glfw.error.GlfwError
+use ui.view.View
+use ui.scene.Scene
+use ui.motion.FrameDemand
+use ui.style.Theme
+use ui_glfw.Metrics
+use ui_text.typeface.Typeface
+use ui_vk.Painter
+use vkx.device.{DisplayDevice, SetupError, open_display}
+use vkx.frame.{Begin, FRAMES_IN_FLIGHT, Target}
+use vulkan.device.Device
+use vulkan.error.VulkanError
+use vulkan.pipeline.{Attachment, RenderPass, Framebuffer}
+use vulkan.command.ClearValue
+use vulkan.sys.vulkan_core.VkImageLayout
+use pkg.session.Session
+use pkg.services.{Services, open_windows}
+
+extern "C" {
+  fn ferrebar_wake() -> Unit
+}
+
+/// Wake the main loop after enqueueing background work.
+pub fn wake() -> Unit {
+  ferrebar_wake()
+}
+
+pub struct WindowSpec {
+  pub title: String,
+  pub width: Int,
+  pub height: Int,
+  pub scale: f32,
+  pub theme: Theme,
+  pub background: Color,
+  pub reduced_motion: Bool,
+  pub capacity: Int,
+  pub escape_closes: Bool,
+  pub install: Option[fn(Device, mut Painter) -> Result[Unit, VulkanError]],
+}
+impl WindowSpec {
+  pub fn new(title: String, width: Int, height: Int) -> WindowSpec {
+    return WindowSpec {
+      title: title,
+      width: width,
+      height: height,
+      scale: 0.0f32,
+      theme: Theme.light(),
+      background: Color.rgba(0.80f32, 0.84f32, 0.90f32, 1.0f32),
+      reduced_motion: false,
+      capacity: 8192,
+      escape_closes: true,
+      install: None
+    }
+  }
+}
+
+pub struct Stats {
+  pub frames: Int,
+  pub waits: Int,
+  pub wakeups: Int,
+  pub uploads: Int,
+  pub last_draws: Int,
+}
+
+pub struct Report[T] {
+  pub model: T,
+  pub stats: Stats,
+}
+
+pub struct Failure {
+  pub message: String
+}
+impl Display for Failure {
+  fn to_string(self) -> String {
+    return self.message
+  }
+}
+impl FromError[VulkanError] for Failure {
+  fn from_error(error: VulkanError) -> Failure {
+    return Failure { message: "Vulkan: {error}" }
+  }
+}
+impl FromError[GlfwError] for Failure {
+  fn from_error(error: GlfwError) -> Failure {
+    return Failure { message: "GLFW: {error}" }
+  }
+}
+impl FromError[SetupError] for Failure {
+  fn from_error(error: SetupError) -> Failure {
+    return Failure { message: "{error}" }
+  }
+}
+
+fn now(env: Env, start: Instant) -> f64 {
+  return env.clock.since(start).as_nanoseconds().to_f64() / 1000000.0
+}
+
+fn metrics(window: Window, os: Services, spec: WindowSpec) -> Metrics {
+  let scale = if spec.scale>0.0f32 {
+    spec.scale
+  } else {
+    os.scale()
+  }
+  return Metrics.window(window, scale)
+}
+
+fn dispatch[T, M](
+  session: mut Session[T, M],
+  events: List[Event],
+  window: Window,
+  os: Services,
+  m: Metrics,
+  stamp: f64,
+  fonts: Typeface,
+  spec: WindowSpec
+) -> Unit {
+  session.services(os)
+  for event in events {
+    session.layout(m, stamp, fonts)
+    let handled = session.event(event, m, os)
+    if !handled && spec.escape_closes {
+      if let Event.KeyInput(key, _, Action.Press, _) = event {
+        if key==Key.ESCAPE {
+          window.set_should_close(true)
+        }
+      }
+    }
+  }
+}
+
+fn cycle[T, M, R: affine](
+  env: Env,
+  spec: WindowSpec,
+  window: Window,
+  gpu: DisplayDevice,
+  os: Services,
+  fonts: Typeface,
+  session: mut Session[T, M],
+  target: mut Target,
+  pass: RenderPass,
+  buffers: List[Framebuffer],
+  painter: mut Painter,
+  start: Instant,
+  stats: mut Stats,
+  context: R,
+  pump: Option[fn(R, mut T) -> Bool]
+) -> Result[Unit, VulkanError] {
+  let w = target.swapchain.width()
+  let h = target.swapchain.height()
+  var versions = [fonts.version(i + 1) for i in 0..fonts.pages()]
+  let bg = spec.background
+  let clear = ClearValue.Color(bg.r, bg.g, bg.b, bg.a)
+  session.dirty = true
+  while !window.should_close() {
+    let before = now(env, start)
+    let delay = match session.demand() {
+      Idle => 60000.0
+      NextFrame => 0.0
+      At(t) => (t - before).max(0.0)
+    }
+    let events = if delay>0.0 {
+      stats.waits += 1
+      os.wait(delay * 0.001)
+      window.events()
+    } else {
+      window.poll_events()
+    }
+    let stamp = now(env, start)
+    let m = metrics(window, os, spec)
+    dispatch(mut session, events, window, os, m, stamp, fonts, spec)
+    if let Some(check) = pump {
+      if check(context, mut session.model) {
+        session.rebuild()
+      }
+    }
+    if window.should_close() {
+      break
+    }
+    let due = match session.demand() {
+      Idle => false
+      NextFrame => true
+      At(t) => stamp>=t
+    }
+    if !due {
+      stats.wakeups += 1
+      continue
+    }
+    let size = window.framebuffer_size()
+    match target.begin(size.0, size.1)? {
+      Begin.Recreate => break
+      Begin.Suspended => {
+        session.layout(m, stamp, fonts)
+        let resumed = window.wait_events_timeout(Duration.milliseconds(150))
+        dispatch(mut session, resumed, window, os, metrics(window, os, spec), now(env, start), fonts, spec)
+        session.dirty = true
+      }
+      Begin.Ready(slot, image) => {
+        session.layout(m, stamp, fonts)
+        var scene = Scene.new(w, h)
+        session.paint(mut scene, fonts, m, os)
+        if fonts.exhausted() {
+          // Submitted frames pin immutable page copies until their slot fence.
+          fonts.reset()
+          session.ui.invalidate("font atlas eviction")
+          session.layout(m, stamp, fonts)
+          scene = Scene.new(w, h)
+          session.paint(mut scene, fonts, m, os)
+          if fonts.exhausted() {
+            return Err(VulkanError.Missing("visible text exceeds the font atlas budget"))
+          }
+        }
+        for i in 0..fonts.pages() {
+          let revision = fonts.version(i + 1)
+          if i>=versions.len() {
+            versions.push(-1)
+          }
+          if revision!=versions[i] {
+            painter.set_image(i + 1, fonts.image(i + 1))?
+            versions[i] = revision
+          }
+        }
+        let prepared = painter.prepare(gpu.device, target.slots[slot].command, slot, scene, w, h, (stamp * 0.001).to_f32())?
+        target.slots[slot].command.begin_render_pass(pass, buffers[image], [clear])
+        let recorded = painter.record(target.slots[slot].command, prepared)
+        target.slots[slot].command.end_render_pass()
+        stats.last_draws = recorded?
+        stats.uploads += prepared.image_uploads
+        let rebuild = target.finish()?
+        painter.submitted(prepared)?
+        if prepared.animated {
+          session.dirty = true
+        }
+        stats.frames += 1
+        if rebuild {
+          break
+        }
+      }
+    }
+  }
+  return Ok(Unit)
+}
+
+/// Run a model inside its own OS window. Pass pure view and update functions.
+pub fn run[T, M](
+  env: Env,
+  spec: WindowSpec,
+  model: T,
+  render: fn(T, mut View[M]) -> Unit,
+  update: fn(mut T, M) -> Unit
+) -> Result[Report[T], Failure] {
+  return run_with(env, spec, model, render, update, Unit, None)
+}
+
+/// Optional main-thread inbox pump. Call wake() from a producer after sending.
+pub fn run_with[T, M, R: affine](
+  env: Env,
+  spec: WindowSpec,
+  model: T,
+  render: fn(T, mut View[M]) -> Unit,
+  update: fn(mut T, M) -> Unit,
+  context: R,
+  pump: Option[fn(R, mut T) -> Bool]
+) -> Result[Report[T], Failure] {
+  let glfw = open_windows()?
+  let window = glfw.create_window(spec.width, spec.height, spec.title)?
+  let os = Services.attach(window, spec.title).map_err(|e| Failure { message: e })?
+  let gpu = open_display(spec.title, glfw, window)?
+  let fonts = Typeface.system()
+  if !fonts.is_ready() {
+    return Err(Failure { message: "No system font available" })
+  }
+  var session = Session.new(model, render, update, window, spec.theme, spec.reduced_motion)
+  var stats = Stats { frames: 0, waits: 0, wakeups: 0, uploads: 0, last_draws: 0 }
+  let start = env.clock.now()
+  while !window.should_close() {
+    let (w, h) = window.framebuffer_size()
+    var target = match Target.new(gpu, w, h, false) {
+      Ok(ready) => move ready
+      Err(VulkanError.OutOfDate) => {
+        let events = window.wait_events_timeout(Duration.milliseconds(120))
+        dispatch(mut session, events, window, os, metrics(window, os, spec), now(env, start), fonts, spec)
+        continue
+      }
+      Err(err) => return Err(Failure { message: "Swapchain: {err}" })
+    }
+    let format = target.swapchain.format()
+    let pass = RenderPass.new(gpu.device, [Attachment.color(format, VkImageLayout.PresentSrcKhr)])?
+    var painter = Painter.new(gpu.device, pass, format, FRAMES_IN_FLIGHT, spec.capacity, fonts.images())?
+    if let Some(install) = spec.install {
+      install(gpu.device, mut painter)?
+    }
+    var buffers: List[Framebuffer] = []
+    for i in 0..target.views.len() {
+      buffers.push(
+        Framebuffer.new(
+          gpu.device,
+          pass,
+          [target.views[i].id()],
+          target.swapchain.width(),
+          target.swapchain.height()
+        )?
+      )
+    }
+    let result = cycle(
+      env,
+      spec,
+      window,
+      gpu,
+      os,
+      fonts,
+      mut session,
+      mut target,
+      pass,
+      buffers,
+      mut painter,
+      start,
+      mut stats,
+      context,
+      pump
+    )
+    gpu.device.wait_idle()?
+    result?
+  }
+  return Ok(Report { model: session.model, stats: stats })
+}

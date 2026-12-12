@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Isolate both the speech log and keyboard navigation from the user's session.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp"
+unset WAYLAND_DISPLAY WAYLAND_SOCKET NO_AT_BRIDGE
+export XDG_SESSION_TYPE=x11 GTK_IM_MODULE=gtk-im-context-simple GSETTINGS_BACKEND=memory GIO_USE_VFS=local LC_ALL=C.UTF-8
+exec timeout 50 dbus-run-session -- xvfb-run -a bash -euo pipefail <<'CHECK'
+export AT_SPI_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+HOME=$(mktemp -d "$TMPDIR/orca.XXXXXX")
+export HOME XDG_RUNTIME_DIR="$HOME" XDG_DATA_HOME="$HOME/share"
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
+/usr/lib/at-spi2-registryd &
+registry=$!
+orca --debug-file "$HOME/orca.log" > "$HOME/reader.log" 2>&1 &
+reader=$!
+echo "Orca logs in $HOME"
+sleep 3
+examples/mixer/target/mixdesk --mute >"$HOME/mix.log" 2>&1 &
+app=$!
+trap 'kill "$app" "$reader" "$registry" 2>/dev/null || true' EXIT
+w=$(timeout 10 xdotool search --sync --onlyvisible --all --pid "$app" --limit 1 --name "Ferrebar Mixer")
+xdotool windowfocus "$w"
+sleep 4
+for k in Tab Tab Tab Escape Escape; do
+  xdotool key --delay 55 "$k"
+  sleep 1.5
+done
+wait "$app"
+grep 'SPEECH OUTPUT' "$HOME/orca.log" > "$HOME/spoken"
+for phrase in 'Ferrebar Mixer' 'Громкость slider' 'Выключить звук button' 'Название пресета entry Chimes'; do
+  grep -F "$phrase" "$HOME/spoken"
+done
+grep -E '0[.]68|68%|68 percent' "$HOME/spoken"
+echo "PASS Orca window, slider, value, button and entry"
+CHECK

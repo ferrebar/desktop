@@ -1,0 +1,58 @@
+use pkg.services.{Services, open_windows}
+
+use glfw.window.Event
+use glfw.input.{Key, Mods, Action}
+use pkg.session.Session
+use ui.style.{Style, Theme}
+use ui.view.View
+use ui_text.typeface.Typeface
+use ui_glfw.Metrics
+
+type Msg = | Add
+struct Count {
+  n: Int
+}
+fn render(count: Count, cx: mut View[Msg]) -> Unit {
+  cx.button("save", "{count.n}", Msg.Add, Style.new().width(100).height(32))
+}
+fn update(count: mut Count, msg: Msg) -> Unit {
+  match msg {
+    Add => count.n += 1
+  }
+}
+
+#[test("two native windows share one event pump and own independent platform adapters")]
+fn windows() -> Unit {
+  let glfw = open_windows().expect_ok("glfw")
+  let a = glfw.create_window(420, 300, "First").expect_ok("first")
+  let b = glfw.create_window(480, 360, "Second").expect_ok("second")
+  let left = Services.attach(a, "First").expect_ok("services A")
+  let right = Services.attach(b, "Second").expect_ok("services B")
+  let _ = a.poll_events()
+  expect.equal(right.dirty(), true)
+  expect.equal(left.dirty(), true)
+  expect.equal(left.scale()>0.0f32 && right.scale()>0.0f32, true)
+  let fonts = Typeface.system()
+  var one = Session.new(Count { n: 0 }, render, update, a, Theme.light(), false)
+  var two = Session.new(Count { n: 0 }, render, update, b, Theme.dark(), true)
+  let first = Metrics.window(a, 1.0f32)
+  one.layout(first, 0.0, fonts)
+  two.layout(Metrics.window(b, 1.5f32), 0.0, fonts)
+  expect.equal(one.ui.inspect("/save").expect_some("first").bounds.w, 100.0f32)
+  expect.equal(two.ui.inspect("/save").expect_some("second").bounds.w, 150.0f32)
+  let _ = one.event(Event.KeyInput(Key.TAB, 0, Action.Press, Mods.NONE), first, left)
+  let _ = one.event(Event.KeyInput(Key.ENTER, 0, Action.Press, Mods.NONE), first, left)
+  expect.equal(one.model.n, 1)
+  expect.equal(two.model.n, 0)
+  left.caret(true, 2, 4, 1, 16)
+  right.caret(false, 0, 0, 0, 0)
+  left.begin()
+  left.item("save", "", 1, 4, "Save", "", 0, 0, 100, 44, 1)
+  left.end()
+  right.begin()
+  right.end()
+  while let Some(event) = left.action() {
+    expect.equal(event, ("B", ""))
+  }
+  expect.equal(left.action()==None, true)
+}

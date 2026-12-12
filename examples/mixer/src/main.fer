@@ -1,0 +1,62 @@
+use std.bytes.Bytes
+use std.env.Env
+use desktop.{run_with, WindowSpec, Failure}
+use ui.view.View
+use mixer.{Mixer, Msg}
+use audio.mixer.{Audio, Sound}
+
+#[embed("../assets/key.wav")]
+const KEY: Bytes
+
+struct State {
+  panel: Mixer,
+  previous: f64,
+  changes: Int,
+}
+
+fn render(state: State, cx: mut View[Msg]) -> Unit {
+  state.panel.desktop(mut cx)
+}
+
+fn update(state: mut State, msg: Msg) -> Unit {
+  state.panel.update(msg)
+  state.changes += 1
+}
+
+fn preview(sound: Sound, state: mut State) -> Bool {
+  let gain = state.panel.gain()
+  if gain!=state.previous {
+    sound.stop()
+    sound.set_volume(gain * 0.35)
+    if gain>0.0 {
+      sound.play()
+    }
+    state.previous = gain
+  }
+  return false
+}
+
+fn main(env: Env) -> Result[Unit, Failure] {
+  var spec = WindowSpec.new("Ferrebar Mixer", 460, 480)
+  let args = env.args.values()
+  spec.reduced_motion = args.contains("--reduce-motion")
+  if args.contains("--large") {
+    spec.scale = 1.5f32
+    spec.width = 690
+    spec.height = 720
+  }
+  let audio = Audio.open(!args.contains("--mute"))
+  let key = audio.effect(KEY)
+  let mixer = Mixer.new()
+  let initial = State { panel: mixer, previous: mixer.gain(), changes: 0 }
+  let result = run_with(env, spec, initial, render, update, key, Some(preview))?
+  let stats = result.stats
+  let model = result.model
+  env.console.print(
+    "{stats.frames} frames, {stats.waits} waits, {stats.wakeups} idle wakeups, {stats.uploads} uploads, {stats.last_draws} draws"
+  )
+  env.console.print(
+    "{model.changes} changes, gain={model.panel.gain()} muted={model.panel.muted} name={model.panel.name}"
+  )
+  return Ok(Unit)
+}

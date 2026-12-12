@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../examples/mixer"
+unset WAYLAND_DISPLAY WAYLAND_SOCKET
+export XDG_SESSION_TYPE=x11 TMPDIR="$PWD/target/tmp"
+mkdir -p "$TMPDIR"
+exec timeout 70 xvfb-run -a -s '-screen 0 1200x900x24' python3 ../../tests/window.py

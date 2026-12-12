@@ -1,0 +1,97 @@
+version = 1
+root = "."
+
+[[packages]]
+source = "."
+name = "counter"
+version = "0.1.0"
+fingerprint = "fnv1a64:9210096b7d4d772c"
+
+[packages.dependencies]
+desktop = "../.."
+ui = "../../../ui"
+
+[[packages]]
+source = "../.."
+name = "desktop"
+version = "0.1.0"
+fingerprint = "fnv1a64:7521d4a4e8dc381e"
+
+[packages.dependencies]
+draw = "../../../draw"
+glfw = "../../../../libs/glfw"
+ui = "../../../ui"
+ui_glfw = "../../../ui_glfw"
+ui_text = "../../../ui_text"
+ui_vk = "../../../ui_vk"
+vkx = "../../../vkx"
+vulkan = "../../../../libs/vulkan"
+
+[[packages]]
+source = "../../../../libs/glfw"
+name = "glfw"
+version = "0.1.1"
+fingerprint = "fnv1a64:9b1a8c5e2bdcf232"
+
+[[packages]]
+source = "../../../../libs/vulkan"
+name = "vulkan"
+version = "0.2.1"
+fingerprint = "fnv1a64:8709134d1e9c939d"
+
+[[packages]]
+source = "../../../draw"
+name = "draw"
+version = "0.1.0"
+fingerprint = "fnv1a64:7683fe379a39154f"
+
+[[packages]]
+source = "../../../ui"
+name = "ui"
+version = "0.1.0"
+fingerprint = "fnv1a64:691608cdc06f36f2"
+
+[packages.dependencies]
+draw = "../../../draw"
+
+[[packages]]
+source = "../../../ui_glfw"
+name = "ui_glfw"
+version = "0.1.0"
+fingerprint = "fnv1a64:ce9954c918f4b24a"
+
+[packages.dependencies]
+draw = "../../../draw"
+glfw = "../../../../libs/glfw"
+ui = "../../../ui"
+
+[[packages]]
+source = "../../../ui_text"
+name = "ui_text"
+version = "0.1.0"
+fingerprint = "fnv1a64:a25242acfd77a5ec"
+
+[packages.dependencies]
+draw = "../../../draw"
+ui = "../../../ui"
+
+[[packages]]
+source = "../../../ui_vk"
+name = "ui_vk"
+version = "0.1.0"
+fingerprint = "fnv1a64:815276e33f1462ac"
+
+[packages.dependencies]
+draw = "../../../draw"
+ui = "../../../ui"
+vulkan = "../../../../libs/vulkan"
+
+[[packages]]
+source = "../../../vkx"
+name = "vkx"
+version = "0.1.0"
+fingerprint = "fnv1a64:7be9b4f987a52bdb"
+
+[packages.dependencies]
+glfw = "../../../../libs/glfw"
+vulkan = "../../../../libs/vulkan"

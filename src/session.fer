@@ -1,0 +1,355 @@
+// The host dispatches one event at a time and rebuilds before the next hit test.
+use std.collections.Map
+use glfw.input.{Key, Mods, Action}
+use glfw.window.{Window, Event}
+use ui.view.{Surface, View, Role}
+use ui.motion.FrameDemand
+use ui.scene.Scene
+use ui.style.Theme
+use ui.view
+use ui_text.edit.Editor
+use ui_text.typeface.Typeface
+use ui_glfw.{Input, Metrics, key_of}
+use pkg.services.Services
+
+/// A data-only model and ordinary functions. Messages may also update app-owned services.
+pub struct Session[T, M] {
+  pub model: T,
+  pub ui: Surface[M],
+  editor: Map[String, Editor],
+  active: String,
+  mark: String,
+  mark_cursor: Int,
+  inspector: Bool,
+  suppress: Bool,
+  input: Input,
+  pub dirty: Bool,
+  render: fn(T, mut View[M]) -> Unit,
+  update: fn(mut T, M) -> Unit,
+}
+
+fn role_code(role: Role) -> Int {
+  return match role {
+    Modal => 1
+    Scroll => 2
+    Text => 3
+    Button => 4
+    Slider => 5
+    Field => 6
+    Meter => 7
+    Canvas => 8
+    _ => 0
+  }
+}
+fn flag(value: Bool, n: Int) -> Int {
+  return if value {
+    n
+  } else {
+    0
+  }
+}
+fn int_value(n: f32) -> Int {
+  return f64.from(n).round().try_to_int().unwrap_or(0)
+}
+
+impl[T, M] Session[T, M] {
+  pub fn new(
+    model: T,
+    render: fn(T, mut View[M]) -> Unit,
+    update: fn(mut T, M) -> Unit,
+    window: Window,
+    theme: Theme,
+    reduced: Bool
+  ) -> Session[T, M] {
+    var ui: Surface[M] = Surface.new()
+    ui.theme(theme)
+    ui.reduce_motion(reduced)
+    var value = Session {
+      model: model,
+      ui: ui,
+      editor: Map.new(),
+      active: "",
+      mark: "",
+      mark_cursor: 0,
+      inspector: false,
+      suppress: false,
+      input: Input.window(window),
+      dirty: true,
+      render: render,
+      update: update
+    }
+    value.rebuild()
+    return value
+  }
+
+  pub fn rebuild(mut self) -> Unit {
+    var tree = self.ui.view()
+    let render = self.render
+    render(self.model, mut tree)
+    self.ui.build(tree)
+    self.dirty = true
+  }
+
+  fn apply(mut self, messages: List[M]) -> Unit {
+    if messages.is_empty() {
+      return
+    }
+    let update = self.update
+    for message in messages {
+      update(mut self.model, message)
+    }
+    self.rebuild()
+  }
+
+  pub fn layout(mut self, m: Metrics, now: f64, fonts: Typeface) -> Unit {
+    self.ui.layout(m.viewport, m.scale, now, fonts)
+    let pending = self.ui.drain()
+    if !pending.is_empty() {
+      self.apply(pending)
+      self.ui.layout(m.viewport, m.scale, now, fonts)
+    }
+  }
+
+  pub fn demand(self) -> FrameDemand {
+    if self.dirty {
+      return FrameDemand.NextFrame
+    }
+    return self.ui.demand()
+  }
+
+  fn dispatch(mut self, event: view.Event) -> Bool {
+    let reply = self.ui.dispatch(event)
+    self.apply(reply.messages)
+    if reply.rebuild && reply.messages.is_empty() {
+      self.rebuild()
+    }
+    self.dirty = true
+    return reply.consumed
+  }
+
+  /// Keep undo histories by instance generation. Discard them after unmount.
+  fn history(mut self, key: String, generation: Int, value: String) -> Editor {
+    let id = "{generation}:{key}"
+    let prev = self.editor.get(id)
+    if let Some(e) = prev {
+      if e.value==value {
+        return e
+      }
+    }
+    return Editor.new(value)
+  }
+
+  fn edit(mut self, os: Services, event: Option[Event], committed: String) -> Bool {
+    let Some(s) = self.ui.selection() else {
+      return false
+    }
+    let generation = self.ui.generation(s.key)
+    var e = self.history(s.key, generation, s.text)
+    e.set_limit(s.limit)
+    e.select(s.anchor, s.cursor)
+    if !committed.is_empty() {
+      e.commit(committed)
+    } else {
+      match event {
+        Some(Event.KeyInput(k, _, a, mods)) if a!=Action.Release => {
+          if mods.contains(Mods.CONTROL) && k==Key.C {
+            os.copy(e.copy())
+          } else if mods.contains(Mods.CONTROL) && k==Key.X {
+            os.copy(e.cut())
+          } else if mods.contains(Mods.CONTROL) && k==Key.V {
+            e.paste(os.clipboard())
+          } else if mods.contains(Mods.CONTROL) && (k==Key.Y || (k==Key.Z && mods.contains(Mods.SHIFT))) {
+            e.redo()
+          } else if mods.contains(Mods.CONTROL) && k==Key.Z {
+            e.undo()
+          } else if k==Key.BACKSPACE || k==Key.DELETE {
+            if let Some(key) = key_of(k, mods) {
+              e.key(key)
+            }
+          } else {
+            return false
+          }
+        }
+        Some(Event.Text(text)) => e.insert(text)
+        _ => return false
+      }
+    }
+    self.editor["{generation}:{s.key}"] = e
+    let reply = self.ui.edit(e.value, e.cursor, e.anchor)
+    self.apply(reply.messages)
+    self.dirty = true
+    return true
+  }
+
+  fn sync_ime(mut self, os: Services) -> Unit {
+    let value = os.committed()
+    if !value.is_empty() {
+      let _ = self.edit(os, None, value)
+    }
+    let mark = os.preedit()
+    let cursor = os.mark_cursor(mark)
+    if mark!=self.mark || self.mark_cursor!=cursor {
+      self.mark_cursor = cursor
+      self.mark = mark
+      self.ui.preedit_at(mark, cursor)
+      self.dirty = true
+    }
+  }
+
+  fn caret(mut self, m: Metrics, os: Services) -> Unit {
+    let key = self.ui.focused()
+    if self.active!=key {
+      os.cancel()
+      self.active = key
+      self.mark = ""
+      self.suppress = false
+    }
+    if let Some(rect) = self.ui.caret() {
+      let r = m.screen(rect)
+      os.caret(true, int_value(r.x), int_value(r.y), int_value(r.w).max(1), int_value(r.h).max(1))
+    } else {
+      os.caret(false, 0, 0, 0, 0)
+    }
+  }
+
+  pub fn event(mut self, e: Event, m: Metrics, os: Services) -> Bool {
+    self.caret(m, os)
+    match e {
+      Event.KeyInput(key, scan, action, mods) => {
+        self.suppress = false
+        if key==Key.F12 && action==Action.Press {
+          self.inspector = !self.inspector
+          self.dirty = true
+          return true
+        }
+        if self.ui.selection().is_some() {
+          if !self.mark.is_empty() && key==Key.ESCAPE && action==Action.Press {
+            os.cancel()
+            self.sync_ime(os)
+            return true
+          }
+          let consumed = os.filter(scan, action!=Action.Release, mods.bits)
+          self.sync_ime(os)
+          if consumed {
+            self.suppress = action!=Action.Release
+            return true
+          }
+          if self.edit(os, Some(e), "") {
+            return true
+          }
+          if key==Key.SPACE {
+            return true
+          }
+        }
+      }
+      Event.Text(_) => {
+        if self.suppress {
+          return true
+        }
+        if self.edit(os, Some(e), "") {
+          return true
+        }
+      }
+      Event.CursorMoved(x, y) => {
+        let key = self.ui.hit(x.to_f32() * m.rx, y.to_f32() * m.ry)
+        var icon = 0
+        if let Some(info) = self.ui.inspect(key) {
+          if info.role==Role.Field {
+            icon = 1
+          }
+          if info.role==Role.Button || info.role==Role.Slider {
+            icon = 2
+          }
+        }
+        os.cursor(icon)
+      }
+      Event.FramebufferResized(_, _) => self.dirty = true
+      _ => {
+      }
+    }
+    if let Some(message) = self.input.translate(e, m) {
+      return self.dispatch(message)
+    }
+    return false
+  }
+
+  pub fn services(mut self, os: Services) -> Unit {
+    if os.dirty() {
+      self.dirty = true
+    }
+    self.sync_ime(os)
+    while let Some((request, data)) = os.action() {
+      if request=="B" {
+        let _ = self.dispatch(view.Event.Blur)
+        os.cancel()
+        self.suppress = false
+      } else if let Some((command, key)) = request.split_once(":") {
+        let generation = Int.parse(command[1..]).unwrap_or(-1)
+        if self.ui.generation(key)==generation && self.ui.focus(key) {
+          if command.starts_with("A") {
+            let action = self.ui.activate(key)
+            self.apply(action.messages)
+          }
+          if command.starts_with("V") {
+            if let Ok(level) = f64.parse(data) {
+              let reply = self.ui.set_slider(key, level.to_f32())
+              self.apply(reply.messages)
+            }
+          }
+          if command.starts_with("T") {
+            if let Some(s) = self.ui.selection() {
+              var editor = self.history(key, generation, s.text)
+              editor.set_limit(s.limit)
+              editor.select(0, s.text.len())
+              editor.insert(data)
+              self.editor["{generation}:{key}"] = editor
+              let reply = self.ui.edit(editor.value, editor.cursor, editor.anchor)
+              self.apply(reply.messages)
+            }
+          }
+          self.dirty = true
+        }
+      }
+    }
+  }
+
+  pub fn paint(mut self, scene: mut Scene, fonts: Typeface, m: Metrics, os: Services) -> Unit {
+    self.ui.paint(mut scene, fonts)
+    if self.inspector {
+      let (x, y) = self.input.position(m)
+      let _ = self.ui.paint_inspector(x, y, mut scene, fonts)
+    }
+    self.caret(m, os)
+    os.begin()
+    var histories: Map[String, Editor] = Map.new()
+    for n in self.ui.semantics() {
+      let r = m.screen(n.bounds)
+      let flags = flag(n.focused, 1) + flag(n.disabled, 2) + flag(n.selected, 4)
+      os.item(
+        n.key,
+        n.parent,
+        n.generation,
+        role_code(n.role),
+        n.name,
+        n.value,
+        int_value(r.x),
+        int_value(r.y),
+        int_value(r.w),
+        int_value(r.h),
+        flags
+      )
+      if n.role==Role.Field {
+        let id = "{n.generation}:{n.key}"
+        if let Some(history) = self.editor.get(id) {
+          histories[id] = history
+        }
+      }
+    }
+    self.editor = histories
+    if let Some(s) = self.ui.selection() {
+      os.selection(s.key, s.text[..s.anchor].code_points().len(), s.text[..s.cursor].code_points().len())
+    }
+    os.end()
+    self.dirty = false
+  }
+}

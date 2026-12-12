@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Own a 2x Wayland compositor, sockets, application and accessibility bus.
+set -euo pipefail
+cd "$(dirname "$0")/../examples/mixer"
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp"
+# Socket paths have a 108-byte limit, independent of checkout location.
+base=$(mktemp -d /tmp/ferrebar-wayland.XXXXXXXX)
+trap 'rm -rf "$base"' EXIT
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK I3SOCK NO_AT_BRIDGE HYPRLAND_INSTANCE_SIGNATURE
+export XDG_RUNTIME_DIR="$base" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland
+export GDK_BACKEND=wayland GTK_USE_PORTAL=0 GIO_USE_VFS=local GSETTINGS_BACKEND=memory
+export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+printf '%s\n' 'output HEADLESS-1 mode 1920x1080 scale 2' 'xwayland disable' >"$base/sway.conf"
+timeout 45 dbus-run-session -- bash -euo pipefail <<'CHECK'
+export AT_SPI_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+/usr/lib/at-spi2-registryd &
+registry=$!
+sway -c "$XDG_RUNTIME_DIR/sway.conf" &
+wm=$!
+trap 'kill "$wm" "$registry" 2>/dev/null || true' EXIT
+sleep 1
+for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+  if [[ -S "$socket" ]]; then export WAYLAND_DISPLAY=${socket##*/}; break; fi
+done
+export FERREBAR_TEST_SWAY="$XDG_RUNTIME_DIR/sway-ipc.$UID.$wm.sock"
+[[ -n ${WAYLAND_DISPLAY:-} && -S $FERREBAR_TEST_SWAY ]]
+swaymsg -s "$FERREBAR_TEST_SWAY" -t get_outputs -r | python3 -c 'import sys,json; assert json.load(sys.stdin)[0]["scale"] == 2'
+python3 ../../tests/assist.py
+CHECK
