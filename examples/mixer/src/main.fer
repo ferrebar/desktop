@@ -2,7 +2,7 @@ use std.bytes.Bytes
 use std.env.Env
 use desktop.{run_with, WindowSpec, Failure}
 use ui.view.View
-use mixer.{Mixer, Msg}
+use pkg.volume.{Mixer, Msg}
 use audio.mixer.{Audio, Sound}
 
 #[embed("../assets/key.wav")]

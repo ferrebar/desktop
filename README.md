@@ -3,7 +3,7 @@
 [ferrebar/desktop](https://pkg.ferron-lang.dev/@ferrebar/desktop) · `anvil add ferrebar/desktop`
 
 A Linux host for GPU-drawn Ferron applications. GLFW creates the OS
-window. Vulkan paints every control. The same [volume component](https://github.com/ferrebar/mixer/blob/main/src/lib.fer)
+window. Vulkan paints every control. The same [volume component](examples/mixer/src/volume.fer)
 can also run as an in-game overlay.
 
 ![The volume panel and single-line preset editor](https://raw.githubusercontent.com/ferrebar/desktop/main/examples/mixer/mixer.png)

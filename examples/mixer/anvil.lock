@@ -5,12 +5,12 @@ root = "."
 source = "."
 name = "mixdesk"
 version = "0.1.0"
-fingerprint = "fnv1a64:5e6893e0406d2497"
+fingerprint = "fnv1a64:66e13bb63635e2a8"
 
 [packages.dependencies]
 audio = "registry+https://pkg.ferron-lang.dev/ferrebar/audio@0.1.0"
 desktop = "../.."
-mixer = "registry+https://pkg.ferron-lang.dev/ferrebar/mixer@0.1.0"
+draw = "registry+https://pkg.ferron-lang.dev/ferrebar/draw@0.1.0"
 ui = "registry+https://pkg.ferron-lang.dev/ferrebar/ui@0.1.0"
 
 [[packages]]
@@ -42,17 +42,6 @@ name = "draw"
 version = "0.1.0"
 fingerprint = "fnv1a64:2661b21514ca61b4"
 checksum = "sha256:aa8f491bb42ac8c934c032c91804557510737416d91aef587813f9ad47917733"
-
-[[packages]]
-source = "registry+https://pkg.ferron-lang.dev/ferrebar/mixer@0.1.0"
-name = "mixer"
-version = "0.1.0"
-fingerprint = "fnv1a64:f544c5c6db5ecde8"
-checksum = "sha256:58a5aef6283ec7ffd956dccc1752f03d76d04a8356ce40182d97a45b834e8274"
-
-[packages.dependencies]
-draw = "registry+https://pkg.ferron-lang.dev/ferrebar/draw@0.1.0"
-ui = "registry+https://pkg.ferron-lang.dev/ferrebar/ui@0.1.0"
 
 [[packages]]
 source = "registry+https://pkg.ferron-lang.dev/ferrebar/ui-glfw@0.1.0"
