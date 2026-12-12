@@ -1,4 +1,4 @@
-use pkg.interaction.{Hooks, edge}
+use pkg.interaction.{Hooks, edge, batch}
 use pkg.{InputKind, WindowSpec, Response, WindowAction}
 use pkg.font.DesktopFont
 use ui.scene.{Scene, Font}
@@ -147,4 +147,28 @@ fn icon_mask() -> Unit {
   for i in 1..scene.items.len() {
     expect.equal(scene.items[i].texture>=5, true)
   }
+}
+
+#[test("opt-in motion batching preserves the exact coordinates on both sides of input boundaries")]
+fn motion_order() -> Unit {
+  let a = Event.CursorMoved(10.0, 20.0)
+  let b = Event.CursorMoved(10.5, 21.25)
+  let c = Event.CursorMoved(101.0, 305.0)
+  let down = Event.MouseInput(MouseButton.LEFT, Action.Press, Mods.NONE)
+  let up = Event.MouseInput(MouseButton.LEFT, Action.Release, Mods.NONE)
+  let wheel = Event.Scroll(0.0, 1.0)
+  let key = Event.KeyInput(Key.ESCAPE, 0, Action.Press, Mods.NONE)
+  let size = Event.FramebufferResized(320, 240)
+  let events = [a, b, down, c, a, wheel, c, b, key, c, size, a, b, c, up, c, a]
+  expect.equal(WindowSpec.new("Raw", 100, 100).coalesce_motion, false)
+  expect.equal(batch(events, false), events)
+  expect.equal(batch(events, true), [b, down, a, wheel, b, key, c, size, c, up, a])
+  expect.equal(batch([], true).len(), 0)
+  expect.equal(batch([a], true), [a])
+  var burst: List[Event] = [down]
+  for i in 0..1000 {
+    burst.push(Event.CursorMoved(i.to_f64(), 5.0))
+  }
+  burst.push(up)
+  expect.equal(batch(burst, true), [down, Event.CursorMoved(999.0, 5.0), up])
 }

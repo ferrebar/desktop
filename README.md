@@ -87,6 +87,11 @@ let report = run_interactive(env, spec, model, render, update, Unit, Some(pump),
   launch. Keys and buttons use GLFW codes (left 0, right 1, middle 2).
   Check `ctrl`, `shift`, `alt`, `super_key` and `editing` to avoid
   taking over editor shortcuts.
+- Set `spec.coalesce_motion = true` for panels that track the latest pointer
+  position. The host dispatches the last move in each consecutive run per
+  poll. Buttons, scroll, keys, text and resize events always keep their
+  order and preceding coordinates. The default is false so drawing tools
+  can consume individual samples.
 - Set `response.cursor` to override the widget cursor. Values are
   −1 automatic, 0 arrow, 1 text, 2 pointer, 3 horizontal resize,
   4 vertical resize, 5 grab, 6 grabbing, 7 NW–SE and 8 NE–SW.

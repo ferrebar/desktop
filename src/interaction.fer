@@ -48,6 +48,26 @@ impl Response {
   }
 }
 
+// Never collapse motion across a button, wheel, modifier, resize or other
+// event. These events use the position from the preceding cursor sample.
+pub(pkg) fn batch(events: List[Event], coalesce: Bool) -> List[Event] {
+  if !coalesce || events.len()<2 {
+    return events
+  }
+  var kept: List[Event] = []
+  for i in 0..events.len() {
+    if let Event.CursorMoved(_, _) = events[i] {
+      if i + 1<events.len() {
+        if let Event.CursorMoved(_, _) = events[i + 1] {
+          continue
+        }
+      }
+    }
+    kept.push(events[i])
+  }
+  return kept
+}
+
 // Direction numbers are the _NET_WM_MOVERESIZE protocol constants.
 pub(pkg) fn edge(x: f32, y: f32, w: f32, h: f32) -> Int {
   if x<0.0f32 || y<0.0f32 || x>=w || y>=h {

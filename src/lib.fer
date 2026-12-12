@@ -2,6 +2,7 @@
 use std.env.Env
 use std.image.Rgba
 pub use pkg.interaction.{InputKind, InputEvent, Response, WindowAction}
+use pkg.interaction
 use pkg.interaction.Hooks
 use std.time.{Instant, Duration}
 use draw.Color
@@ -46,6 +47,8 @@ pub struct WindowSpec {
   pub capacity: Int,
   pub escape_closes: Bool,
   pub custom_frame: Bool,
+  /// Keep the last of each run of cursor moves in a poll. Leave off for drawing and raw input.
+  pub coalesce_motion: Bool,
   pub pump_ms: Int,
   pub images: List[Rgba],
   pub materials: List[Material],
@@ -64,6 +67,7 @@ impl WindowSpec {
       capacity: 8192,
       escape_closes: true,
       custom_frame: false,
+      coalesce_motion: false,
       pump_ms: 0,
       images: [],
       materials: [],
@@ -147,7 +151,7 @@ fn dispatch[T, M](
     // Always clear internal capture, text input and transient IME state on blur.
     session.action(os, request, data)
   }
-  for event in events {
+  for event in interaction.batch(events, spec.coalesce_motion) {
     session.layout(m, stamp, fonts)
     let editing = session.ui.selection().is_some()
     let response = hooks.preview(mut session.model, event, m, stamp, editing, os, window)
