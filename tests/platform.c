@@ -39,14 +39,14 @@ int main(int argc, char **argv) {
   assert(p && p->im);
   ferrebar_access_begin(p);
   ferrebar_access_item(p, "/panel", "", 1, 0, "Volume", "", 0, 0, 340, 200, 0);
-  ferrebar_access_item(p, "/panel/name", "/panel", 2, 6, "Name", "Сон", 10, 20,
+  ferrebar_access_item(p, "/panel/name", "/panel", 2, 6, "Name", "Nap", 10, 20,
                        150, 28, 1);
   ferrebar_access_item(p, "/panel/mute", "/panel", 3, 4, "Mute", "", 20, 90,
                        110, 32, 0);
   ferrebar_access_end(p);
   if (private_bus) {
-    ferrebar_copy(p, "Звук 🎵");
-    assert(strcmp(ferrebar_clipboard(p), "Звук 🎵") == 0);
+    ferrebar_copy(p, "Sound 🎵");
+    assert(strcmp(ferrebar_clipboard(p), "Sound 🎵") == 0);
   }
   ferrebar_ime_rect(p, 1, 10, 10, 2, 22);
   enter(p, GLFW_KEY_U, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);

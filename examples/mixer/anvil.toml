@@ -6,6 +6,6 @@ license = "MIT"
 
 [dependencies]
 desktop = { path = "../.." }
-mixer = { path = "../../../mixer" }
-ui = { path = "../../../ui" }
-audio = { path = "../../../audio" }
+mixer = { package = "ferrebar/mixer", version = "^0.1.0" }
+ui = { package = "ferrebar/ui", version = "^0.1.0" }
+audio = { package = "ferrebar/audio", version = "^0.1.0" }

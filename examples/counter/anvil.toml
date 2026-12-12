@@ -6,4 +6,4 @@ license = "MIT"
 
 [dependencies]
 desktop = { path = "../.." }
-ui = { path = "../../../ui" }
+ui = { package = "ferrebar/ui", version = "^0.1.0" }

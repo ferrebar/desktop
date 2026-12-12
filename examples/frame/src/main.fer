@@ -69,7 +69,7 @@ fn update(model: mut Model, message: Message) -> Unit {
   }
 }
 
-fn pump(context: Unit, model: mut Model) -> Bool {
+fn pump(_context: Unit, model: mut Model) -> Bool {
   model.ticks += 1
   return false
 }

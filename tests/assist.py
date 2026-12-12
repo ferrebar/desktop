@@ -47,18 +47,18 @@ with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as log:
                                       "--pid", str(proc.pid), "--limit", "1", "--name", "^Ferrebar Mixer$"],
                                      text=True, timeout=10).strip()
             sp.run(["xdotool", "windowfocus", window], check=True)
-        vol = wait(lambda: find(Atspi.Role.SLIDER, "Громкость"))
+        vol = wait(lambda: find(Atspi.Role.SLIDER, "Volume"))
         assert abs(Atspi.Value.get_current_value(vol) - 0.68) < 0.01
         assert Atspi.Value.set_current_value(vol, 0.25)
         wait(lambda: Atspi.Value.get_current_value(vol) == 0.25)
-        field = wait(lambda: find(Atspi.Role.ENTRY, "Название пресета"))
+        field = wait(lambda: find(Atspi.Role.ENTRY, "Preset name"))
         assert Atspi.Component.grab_focus(field)
         wait(lambda: field.get_state_set().contains(Atspi.StateType.FOCUSED))
-        assert Atspi.EditableText.set_text_contents(field, "Звук 🎵")
-        wait(lambda: Atspi.Text.get_text(field, 0, -1) == "Звук 🎵")
-        button = wait(lambda: find(Atspi.Role.PUSH_BUTTON, "Выключить звук"))
+        assert Atspi.EditableText.set_text_contents(field, "Sound 🎵")
+        wait(lambda: Atspi.Text.get_text(field, 0, -1) == "Sound 🎵")
+        button = wait(lambda: find(Atspi.Role.PUSH_BUTTON, "Mute"))
         assert Atspi.Action.do_action(button, 0)
-        wait(lambda: find(Atspi.Role.PUSH_BUTTON, "Включить звук"))
+        wait(lambda: find(Atspi.Role.PUSH_BUTTON, "Unmute"))
         if sway:
             sp.run(["swaymsg", "-s", sway, f"[pid={proc.pid}] kill"], check=True)
         else:
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as log:
         log.seek(0)
         report = log.read().decode()
         print(report)
-    assert "gain=0 muted=true name=Звук 🎵" in report
+    assert "gain=0 muted=true name=Sound 🎵" in report
     assert "VUID-" not in report and "Validation Error" not in report
     assert "live_handles=0" in metrics.read_text().splitlines()
     print("PASS AT-SPI slider, editable text, Unicode readback, button and shutdown")

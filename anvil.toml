@@ -3,14 +3,18 @@ name = "desktop"
 version = "0.1.0"
 ferron = ">=0.11.0-alpha.5"
 license = "MIT"
+description = "Run Ferron desktop apps on Linux with GLFW, Vulkan, keyboard input and accessibility support."
+repository = "https://github.com/ferrebar/desktop"
+keywords = ["desktop", "ui", "linux"]
+include = ["src", "native", "build.fer", "tests", "README.md", "LICENSE"]
 ffi = true
 
 [dependencies]
-glfw = { path = "../../libs/glfw" }
-vulkan = { path = "../../libs/vulkan" }
-vkx = { path = "../vkx" }
-draw = { path = "../draw" }
-ui = { path = "../ui" }
-ui_text = { path = "../ui_text" }
-ui_vk = { path = "../ui_vk" }
-ui_glfw = { path = "../ui_glfw" }
+glfw = { package = "ferron-lang/glfw", version = "^0.1.2" }
+vulkan = { package = "ferron-lang/vulkan", version = "^0.2.2" }
+vkx = { package = "ferrebar/vkx", version = "^0.1.0" }
+draw = { package = "ferrebar/draw", version = "^0.1.0" }
+ui = { package = "ferrebar/ui", version = "^0.1.0" }
+ui_text = { package = "ferrebar/ui-text", version = "^0.1.0" }
+ui_vk = { package = "ferrebar/ui-vk", version = "^0.1.0" }
+ui_glfw = { package = "ferrebar/ui-glfw", version = "^0.1.0" }

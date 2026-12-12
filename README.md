@@ -1,17 +1,19 @@
 # Ferrebar desktop
 
-A Linux host for GPU-drawn Ferron applications. GLFW creates the OS
-window. Vulkan paints every control. The same [volume component](../mixer/src/lib.fer)
-also runs inside Chimes without the desktop host.
+[ferrebar/desktop](https://pkg.ferron-lang.dev/@ferrebar/desktop) · `anvil add ferrebar/desktop`
 
-![The volume panel and single-line preset editor](examples/mixer/mixer.png)
+A Linux host for GPU-drawn Ferron applications. GLFW creates the OS
+window. Vulkan paints every control. The same [volume component](https://github.com/ferrebar/mixer/blob/main/src/lib.fer)
+can also run as an in-game overlay.
+
+![The volume panel and single-line preset editor](https://raw.githubusercontent.com/ferrebar/desktop/main/examples/mixer/mixer.png)
 
 ## Try it
 
 From the source package, use Ferron and Anvil 0.11.0-alpha.5 with a C
 compiler. Install the development files for GLFW 3.4, Vulkan, X11, GTK 3,
 GLib, ATK, the AT-SPI bridge, FreeType, HarfBuzz, FriBidi and Fontconfig.
-Use system fonts with Cyrillic coverage. The [mixer](examples/mixer/src/main.fer)
+Install a system sans-serif font. The [mixer](examples/mixer/src/main.fer)
 also links OpenAL Soft and libsndfile. On a system with a different GTK
 include layout, inspect `native/includes.py` and regenerate the header
 forwarders with the system development packages installed.
@@ -20,7 +22,7 @@ forwarders with the system development packages installed.
 (cd examples/counter && anvil run --release)
 (cd examples/mixer && anvil run --release)
 (cd examples/frame && anvil run --release)
-scripts/package
+scripts/package  # requires Python 3.11+
 ```
 
 In the extracted Linux archive run `./mixdesk` with the shared libraries
@@ -34,10 +36,9 @@ clears focus or closes an unfocused window. The mixer supports
 
 ## Build an application
 
-Start with the [counter](examples/counter/src/main.fer) or use
-`guide/scripts/new-game --desktop ~/Projects/my_app` from the Ferrebar workspace.
+Start with the [counter](examples/counter/src/main.fer). Run `anvil add ferrebar/ui` to import the view types directly.
 
-![Two buttons with the first focused](examples/counter/counter.png)
+![Two buttons with the first focused](https://raw.githubusercontent.com/ferrebar/desktop/main/examples/counter/counter.png)
 
 1. Keep long-lived data in your own model. Define a message type. Write
    `render(model, cx: mut View[Msg])` to declare controls and
@@ -46,15 +47,14 @@ Start with the [counter](examples/counter/src/main.fer) or use
    `theme`, `background`, `reduced_motion`, `scale`, `escape_closes`,
    `capacity` and `install`. Zero scale follows the OS. The install callback
    receives the device and painter each time the target is created. Use
-   it to register [custom materials](../ui_vk/README.md#material-abi-v1).
+   it to register [custom materials](https://github.com/ferrebar/ui-vk/blob/main/README.md#material-abi-v1).
 3. Call `desktop.run(env, spec, model, render, update)?` on the main
    thread. The report contains the final model and frame statistics.
    `run_with` accepts an extra resource and a pump function. Return true
    from the pump when it changes the model. Post `desktop.wake()` after
    delivering background work while the window is alive.
-4. For an existing Vulkan game, see [Chimes](../samples/chimes/src/menu.fer).
-   It uses the same scene, text provider and painter and records into
-   the game's command buffer.
+4. For an existing Vulkan application, use [ui_vk](https://github.com/ferrebar/ui-vk) to record
+   the same scene into your own command buffer.
 
 ## App gestures and custom chrome
 
@@ -63,7 +63,7 @@ window, three image swatches, an editor and two shortcuts. Right-click and
 press F6 to change the counters. F6 leaves the counters alone while
 editing the palette name.
 
-![Palette under Openbox](examples/frame/palette.png)
+![Palette under Openbox](https://raw.githubusercontent.com/ferrebar/desktop/main/examples/frame/palette.png)
 
 ```fer
 var spec = WindowSpec.new("Palette", 480, 340)

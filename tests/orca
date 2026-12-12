@@ -29,7 +29,7 @@ for k in Tab Tab Tab Escape Escape; do
 done
 wait "$app"
 grep 'SPEECH OUTPUT' "$HOME/orca.log" > "$HOME/spoken"
-for phrase in 'Ferrebar Mixer' 'Громкость slider' 'Выключить звук button' 'Название пресета entry Chimes'; do
+for phrase in 'Ferrebar Mixer' 'Volume slider' 'Mute button' 'Preset name entry Chimes'; do
   grep -F "$phrase" "$HOME/spoken"
 done
 grep -E '0[.]68|68%|68 percent' "$HOME/spoken"

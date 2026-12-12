@@ -16,7 +16,7 @@ while time.monotonic() < end:
         if panel and panel.get_child_count() == 2:
             field = panel.get_child_at_index(0)
             button = panel.get_child_at_index(1)
-            assert field.get_name() == "Name" and Atspi.Text.get_text(field, 0, -1) == "Сон"
+            assert field.get_name() == "Name" and Atspi.Text.get_text(field, 0, -1) == "Nap"
             assert field.get_state_set().contains(Atspi.StateType.FOCUSED)
             assert button.get_role() == Atspi.Role.PUSH_BUTTON
             assert button.get_name() == "Mute" and Atspi.Action.do_action(button, 0)
