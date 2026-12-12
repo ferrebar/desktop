@@ -20,8 +20,8 @@ typedef struct {
   GLFWwindowrefreshfun refresh;
   GLFWwindowfocusfun focus_callback;
   GLFWwindowcontentscalefun scale_callback;
-  GLFWcursor *ibeam;
-  GLFWcursor *hand;
+  int custom, cursor;
+  GLFWcursor *cursors[9];
 } Platform;
 
 void a11y_open(Platform *p, const char *name);

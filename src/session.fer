@@ -4,7 +4,7 @@ use glfw.input.{Key, Mods, Action}
 use glfw.window.{Window, Event}
 use ui.view.{Surface, View, Role}
 use ui.motion.FrameDemand
-use ui.scene.Scene
+use ui.scene.{Scene, Font}
 use ui.style.Theme
 use ui.view
 use ui_text.edit.Editor
@@ -273,47 +273,62 @@ impl[T, M] Session[T, M] {
     return false
   }
 
+  // Keep the widget dispatcher and inspector in sync even on a consumed move.
+  pub(pkg) fn track(mut self, event: Event, m: Metrics) -> Unit {
+    if let Event.CursorMoved(_, _) = event {
+      let _ = self.input.translate(event, m)
+    }
+  }
+
   pub fn services(mut self, os: Services) -> Unit {
+    self.begin_services(os)
+    while let Some((request, data)) = os.action() {
+      self.action(os, request, data)
+    }
+  }
+
+  pub(pkg) fn begin_services(mut self, os: Services) -> Unit {
     if os.dirty() {
       self.dirty = true
     }
     self.sync_ime(os)
-    while let Some((request, data)) = os.action() {
-      if request=="B" {
-        let _ = self.dispatch(view.Event.Blur)
-        os.cancel()
-        self.suppress = false
-      } else if let Some((command, key)) = request.split_once(":") {
-        let generation = Int.parse(command[1..]).unwrap_or(-1)
-        if self.ui.generation(key)==generation && self.ui.focus(key) {
-          if command.starts_with("A") {
-            let action = self.ui.activate(key)
-            self.apply(action.messages)
-          }
-          if command.starts_with("V") {
-            if let Ok(level) = f64.parse(data) {
-              let reply = self.ui.set_slider(key, level.to_f32())
-              self.apply(reply.messages)
-            }
-          }
-          if command.starts_with("T") {
-            if let Some(s) = self.ui.selection() {
-              var editor = self.history(key, generation, s.text)
-              editor.set_limit(s.limit)
-              editor.select(0, s.text.len())
-              editor.insert(data)
-              self.editor["{generation}:{key}"] = editor
-              let reply = self.ui.edit(editor.value, editor.cursor, editor.anchor)
-              self.apply(reply.messages)
-            }
-          }
-          self.dirty = true
+  }
+
+  pub(pkg) fn action(mut self, os: Services, request: String, data: String) -> Unit {
+    if request=="B" {
+      let _ = self.dispatch(view.Event.Blur)
+      os.cancel()
+      self.suppress = false
+    } else if let Some((command, key)) = request.split_once(":") {
+      let generation = Int.parse(command[1..]).unwrap_or(-1)
+      if self.ui.generation(key)==generation && self.ui.focus(key) {
+        if command.starts_with("A") {
+          let action = self.ui.activate(key)
+          self.apply(action.messages)
         }
+        if command.starts_with("V") {
+          if let Ok(level) = f64.parse(data) {
+            let reply = self.ui.set_slider(key, level.to_f32())
+            self.apply(reply.messages)
+          }
+        }
+        if command.starts_with("T") {
+          if let Some(s) = self.ui.selection() {
+            var editor = self.history(key, generation, s.text)
+            editor.set_limit(s.limit)
+            editor.select(0, s.text.len())
+            editor.insert(data)
+            self.editor["{generation}:{key}"] = editor
+            let reply = self.ui.edit(editor.value, editor.cursor, editor.anchor)
+            self.apply(reply.messages)
+          }
+        }
+        self.dirty = true
       }
     }
   }
 
-  pub fn paint(mut self, scene: mut Scene, fonts: Typeface, m: Metrics, os: Services) -> Unit {
+  pub fn paint[F: affine + Font](mut self, scene: mut Scene, fonts: F, m: Metrics, os: Services) -> Unit {
     self.ui.paint(mut scene, fonts)
     if self.inspector {
       let (x, y) = self.input.position(m)

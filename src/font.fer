@@ -1,0 +1,40 @@
+// Only the glyphs appended by the text provider belong to the font atlas.
+// Application icon masks and images keep the IDs supplied by the caller.
+use draw.Color
+use ui.scene.{Font, Scene, Span}
+use ui_text.typeface.Typeface
+
+pub(pkg) struct DesktopFont {
+  pub(pkg) face: Typeface,
+  pub(pkg) offset: Int,
+}
+
+impl Font for DesktopFont {
+  fn caret(self, text: String, size: Int, at: Int) -> Int {
+    return self.face.caret(text, size, at)
+  }
+  fn hit(self, text: String, size: Int, x: Int) -> Int {
+    return self.face.hit(text, size, x)
+  }
+  fn selection(self, text: String, size: Int, start: Int, end: Int) -> List[Span] {
+    return self.face.selection(text, size, start, end)
+  }
+  fn baseline(self, text: String, size: Int) -> Int {
+    return self.face.baseline(text, size)
+  }
+  fn height(self, text: String, size: Int) -> Int {
+    return self.face.height(text, size)
+  }
+  fn width(self, text: String, size: Int) -> Int {
+    return self.face.width(text, size)
+  }
+  fn text(self, scene: mut Scene, text: String, x: Int, baseline: Int, size: Int, color: Color) -> Unit {
+    let first = scene.items.len()
+    self.face.text(mut scene, text, x, baseline, size, color)
+    if self.offset>0 {
+      for i in first..scene.items.len() {
+        scene.items[i].texture += self.offset
+      }
+    }
+  }
+}

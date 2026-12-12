@@ -1,5 +1,8 @@
 // Linux desktop host. The game adapter can use ui_vk directly.
 use std.env.Env
+use std.image.Rgba
+pub use pkg.interaction.{InputKind, InputEvent, Response, WindowAction}
+use pkg.interaction.Hooks
 use std.time.{Instant, Duration}
 use draw.Color
 use glfw.input.{Key, Action}
@@ -7,11 +10,12 @@ use glfw.window.{Window, Event}
 use glfw.error.GlfwError
 use ui.view.View
 use ui.scene.Scene
+use pkg.font.DesktopFont
 use ui.motion.FrameDemand
 use ui.style.Theme
 use ui_glfw.Metrics
 use ui_text.typeface.Typeface
-use ui_vk.Painter
+use ui_vk.{Painter, Material}
 use vkx.device.{DisplayDevice, SetupError, open_display}
 use vkx.frame.{Begin, FRAMES_IN_FLIGHT, Target}
 use vulkan.device.Device
@@ -41,6 +45,10 @@ pub struct WindowSpec {
   pub reduced_motion: Bool,
   pub capacity: Int,
   pub escape_closes: Bool,
+  pub custom_frame: Bool,
+  pub pump_ms: Int,
+  pub images: List[Rgba],
+  pub materials: List[Material],
   pub install: Option[fn(Device, mut Painter) -> Result[Unit, VulkanError]],
 }
 impl WindowSpec {
@@ -55,6 +63,10 @@ impl WindowSpec {
       reduced_motion: false,
       capacity: 8192,
       escape_closes: true,
+      custom_frame: false,
+      pump_ms: 0,
+      images: [],
+      materials: [],
       install: None
     }
   }
@@ -118,12 +130,40 @@ fn dispatch[T, M](
   m: Metrics,
   stamp: f64,
   fonts: Typeface,
-  spec: WindowSpec
+  spec: WindowSpec,
+  hooks: mut Hooks[T]
 ) -> Unit {
-  session.services(os)
+  if hooks.dimensions(mut session.model, m) {
+    session.rebuild()
+  }
+  session.begin_services(os)
+  while let Some((request, data)) = os.action() {
+    if request=="B" {
+      let editing = session.ui.selection().is_some()
+      if hooks.blur(mut session.model, m, stamp, editing, os, window) {
+        session.rebuild()
+      }
+    }
+    // Always clear internal capture, text input and transient IME state on blur.
+    session.action(os, request, data)
+  }
   for event in events {
     session.layout(m, stamp, fonts)
-    let handled = session.event(event, m, os)
+    let editing = session.ui.selection().is_some()
+    let response = hooks.preview(mut session.model, event, m, stamp, editing, os, window)
+    if response.rebuild {
+      session.rebuild()
+      if !response.consume {
+        session.layout(m, stamp, fonts)
+      }
+    }
+    if response.consume {
+      session.track(event, m)
+    }
+    let handled = response.consume || session.event(event, m, os)
+    if response.cursor>=0 {
+      os.cursor(response.cursor)
+    }
     if !handled && spec.escape_closes {
       if let Event.KeyInput(key, _, Action.Press, _) = event {
         if key==Key.ESCAPE {
@@ -134,38 +174,58 @@ fn dispatch[T, M](
   }
 }
 
+struct Loop[T] {
+  stats: Stats,
+  hooks: Hooks[T],
+}
+
+fn service_pump[T, M, R: affine](
+  session: mut Session[T, M],
+  hooks: mut Hooks[T],
+  stamp: f64,
+  context: R,
+  pump: Option[fn(R, mut T) -> Bool]
+) -> Unit {
+  if let Some(check) = pump {
+    if hooks.tick(stamp) && check(context, mut session.model) {
+      session.rebuild()
+    }
+  }
+}
+
 fn cycle[T, M, R: affine](
   env: Env,
   spec: WindowSpec,
   window: Window,
   gpu: DisplayDevice,
   os: Services,
-  fonts: Typeface,
+  fonts: DesktopFont,
   session: mut Session[T, M],
   target: mut Target,
   pass: RenderPass,
   buffers: List[Framebuffer],
   painter: mut Painter,
   start: Instant,
-  stats: mut Stats,
   context: R,
-  pump: Option[fn(R, mut T) -> Bool]
+  pump: Option[fn(R, mut T) -> Bool],
+  state: mut Loop[T]
 ) -> Result[Unit, VulkanError] {
   let w = target.swapchain.width()
   let h = target.swapchain.height()
-  var versions = [fonts.version(i + 1) for i in 0..fonts.pages()]
+  var versions = [fonts.face.version(i + 1) for i in 0..fonts.face.pages()]
   let bg = spec.background
   let clear = ClearValue.Color(bg.r, bg.g, bg.b, bg.a)
   session.dirty = true
   while !window.should_close() {
     let before = now(env, start)
-    let delay = match session.demand() {
+    let ui_delay = match session.demand() {
       Idle => 60000.0
       NextFrame => 0.0
       At(t) => (t - before).max(0.0)
     }
+    let delay = state.hooks.delay(ui_delay, before)
     let events = if delay>0.0 {
-      stats.waits += 1
+      state.stats.waits += 1
       os.wait(delay * 0.001)
       window.events()
     } else {
@@ -173,12 +233,8 @@ fn cycle[T, M, R: affine](
     }
     let stamp = now(env, start)
     let m = metrics(window, os, spec)
-    dispatch(mut session, events, window, os, m, stamp, fonts, spec)
-    if let Some(check) = pump {
-      if check(context, mut session.model) {
-        session.rebuild()
-      }
-    }
+    dispatch(mut session, events, window, os, m, stamp, fonts.face, spec, mut state.hooks)
+    service_pump(mut session, mut state.hooks, stamp, context, pump)
     if window.should_close() {
       break
     }
@@ -188,40 +244,50 @@ fn cycle[T, M, R: affine](
       At(t) => stamp>=t
     }
     if !due {
-      stats.wakeups += 1
+      state.stats.wakeups += 1
       continue
     }
     let size = window.framebuffer_size()
     match target.begin(size.0, size.1)? {
       Begin.Recreate => break
       Begin.Suspended => {
-        session.layout(m, stamp, fonts)
-        let resumed = window.wait_events_timeout(Duration.milliseconds(150))
-        dispatch(mut session, resumed, window, os, metrics(window, os, spec), now(env, start), fonts, spec)
+        let paused = state.hooks.delay(150.0, stamp).max(1.0)
+        let resumed = window.wait_events_timeout(Duration.from_seconds_f64(paused * 0.001))
+        dispatch(
+          mut session,
+          resumed,
+          window,
+          os,
+          metrics(window, os, spec),
+          now(env, start),
+          fonts.face,
+          spec,
+          mut state.hooks
+        )
         session.dirty = true
       }
       Begin.Ready(slot, image) => {
-        session.layout(m, stamp, fonts)
+        session.layout(m, stamp, fonts.face)
         var scene = Scene.new(w, h)
         session.paint(mut scene, fonts, m, os)
-        if fonts.exhausted() {
+        if fonts.face.exhausted() {
           // Submitted frames pin immutable page copies until their slot fence.
-          fonts.reset()
+          fonts.face.reset()
           session.ui.invalidate("font atlas eviction")
-          session.layout(m, stamp, fonts)
+          session.layout(m, stamp, fonts.face)
           scene = Scene.new(w, h)
           session.paint(mut scene, fonts, m, os)
-          if fonts.exhausted() {
+          if fonts.face.exhausted() {
             return Err(VulkanError.Missing("visible text exceeds the font atlas budget"))
           }
         }
-        for i in 0..fonts.pages() {
-          let revision = fonts.version(i + 1)
+        for i in 0..fonts.face.pages() {
+          let revision = fonts.face.version(i + 1)
           if i>=versions.len() {
             versions.push(-1)
           }
           if revision!=versions[i] {
-            painter.set_image(i + 1, fonts.image(i + 1))?
+            painter.set_image(spec.images.len() + i + 1, fonts.face.image(i + 1))?
             versions[i] = revision
           }
         }
@@ -229,14 +295,14 @@ fn cycle[T, M, R: affine](
         target.slots[slot].command.begin_render_pass(pass, buffers[image], [clear])
         let recorded = painter.record(target.slots[slot].command, prepared)
         target.slots[slot].command.end_render_pass()
-        stats.last_draws = recorded?
-        stats.uploads += prepared.image_uploads
+        state.stats.last_draws = recorded?
+        state.stats.uploads += prepared.image_uploads
         let rebuild = target.finish()?
         painter.submitted(prepared)?
         if prepared.animated {
           session.dirty = true
         }
-        stats.frames += 1
+        state.stats.frames += 1
         if rebuild {
           break
         }
@@ -267,31 +333,91 @@ pub fn run_with[T, M, R: affine](
   context: R,
   pump: Option[fn(R, mut T) -> Bool]
 ) -> Result[Report[T], Failure] {
+  return run_loop(env, spec, model, render, update, context, pump, None, None)
+}
+
+/// Application gestures run before standard widget dispatch. Return
+/// Response.new(consume,rebuild) to control propagation and invalidation.
+pub fn run_interactive[T, M, R: affine](
+  env: Env,
+  spec: WindowSpec,
+  model: T,
+  render: fn(T, mut View[M]) -> Unit,
+  update: fn(mut T, M) -> Unit,
+  context: R,
+  pump: Option[fn(R, mut T) -> Bool],
+  input: fn(mut T, InputEvent) -> Response,
+  resize: fn(mut T, f32, f32, Bool) -> Unit
+) -> Result[Report[T], Failure] {
+  return run_loop(env, spec, model, render, update, context, pump, Some(input), Some(resize))
+}
+
+fn run_loop[T, M, R: affine](
+  env: Env,
+  spec: WindowSpec,
+  model: T,
+  render: fn(T, mut View[M]) -> Unit,
+  update: fn(mut T, M) -> Unit,
+  context: R,
+  pump: Option[fn(R, mut T) -> Bool],
+  input: Option[fn(mut T, InputEvent) -> Response],
+  resize: Option[fn(mut T, f32, f32, Bool) -> Unit]
+) -> Result[Report[T], Failure] {
   let glfw = open_windows()?
   let window = glfw.create_window(spec.width, spec.height, spec.title)?
   let os = Services.attach(window, spec.title).map_err(|e| Failure { message: e })?
+  let custom = spec.custom_frame && input.is_some() && os.custom_frame()
+  let (x, y) = window.cursor_pos()
+  let interval = if pump.is_some() {
+    spec.pump_ms
+  } else {
+    0
+  }
+  var hooks: Hooks[T] = Hooks.new(x, y, custom, interval, input, resize)
+  var initial = model
+  let _ = hooks.dimensions(mut initial, metrics(window, os, spec))
   let gpu = open_display(spec.title, glfw, window)?
-  let fonts = Typeface.system()
-  if !fonts.is_ready() {
+  let fonts = DesktopFont { face: Typeface.system(), offset: spec.images.len() }
+  if !fonts.face.is_ready() {
     return Err(Failure { message: "No system font available" })
   }
-  var session = Session.new(model, render, update, window, spec.theme, spec.reduced_motion)
-  var stats = Stats { frames: 0, waits: 0, wakeups: 0, uploads: 0, last_draws: 0 }
+  var session = Session.new(initial, render, update, window, spec.theme, spec.reduced_motion)
+  var state = Loop { hooks: hooks, stats: Stats { frames: 0, waits: 0, wakeups: 0, uploads: 0, last_draws: 0 } }
   let start = env.clock.now()
   while !window.should_close() {
     let (w, h) = window.framebuffer_size()
     var target = match Target.new(gpu, w, h, false) {
       Ok(ready) => move ready
       Err(VulkanError.OutOfDate) => {
-        let events = window.wait_events_timeout(Duration.milliseconds(120))
-        dispatch(mut session, events, window, os, metrics(window, os, spec), now(env, start), fonts, spec)
+        let paused = state.hooks.delay(120.0, now(env, start)).max(1.0)
+        let events = window.wait_events_timeout(Duration.from_seconds_f64(paused * 0.001))
+        let stamp = now(env, start)
+        dispatch(
+          mut session,
+          events,
+          window,
+          os,
+          metrics(window, os, spec),
+          stamp,
+          fonts.face,
+          spec,
+          mut state.hooks
+        )
+        service_pump(mut session, mut state.hooks, stamp, context, pump)
         continue
       }
       Err(err) => return Err(Failure { message: "Swapchain: {err}" })
     }
     let format = target.swapchain.format()
     let pass = RenderPass.new(gpu.device, [Attachment.color(format, VkImageLayout.PresentSrcKhr)])?
-    var painter = Painter.new(gpu.device, pass, format, FRAMES_IN_FLIGHT, spec.capacity, fonts.images())?
+    var images = spec.images
+    for image in fonts.face.images() {
+      images.push(image)
+    }
+    var painter = Painter.new(gpu.device, pass, format, FRAMES_IN_FLIGHT, spec.capacity, images)?
+    for i in 0..spec.materials.len() {
+      painter.install(gpu.device, 2 + i, spec.materials[i])?
+    }
     if let Some(install) = spec.install {
       install(gpu.device, mut painter)?
     }
@@ -320,12 +446,12 @@ pub fn run_with[T, M, R: affine](
       buffers,
       mut painter,
       start,
-      mut stats,
       context,
-      pump
+      pump,
+      mut state
     )
     gpu.device.wait_idle()?
     result?
   }
-  return Ok(Report { model: session.model, stats: stats })
+  return Ok(Report { model: session.model, stats: state.stats })
 }

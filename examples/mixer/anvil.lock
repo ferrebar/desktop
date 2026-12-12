@@ -17,7 +17,7 @@ ui = "../../../ui"
 source = "../.."
 name = "desktop"
 version = "0.1.0"
-fingerprint = "fnv1a64:7521d4a4e8dc381e"
+fingerprint = "fnv1a64:48104b6917b2dfda"
 
 [packages.dependencies]
 draw = "../../../draw"

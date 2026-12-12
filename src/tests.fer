@@ -1,3 +1,9 @@
+use pkg.interaction.{Hooks, edge}
+use pkg.{InputKind, WindowSpec, Response, WindowAction}
+use pkg.font.DesktopFont
+use ui.scene.{Scene, Font}
+use draw.{Color, Rect}
+use glfw.input.MouseButton
 use pkg.services.{Services, open_windows}
 
 use glfw.window.Event
@@ -55,4 +61,90 @@ fn windows() -> Unit {
     expect.equal(event, ("B", ""))
   }
   expect.equal(left.action()==None, true)
+}
+
+#[
+  test("interactive previews preserve logical coordinates, modifier state, key repeat and editor focus"),
+]
+fn translation() -> Unit {
+  var h: Hooks[Count] = Hooks.new(0.0, 0.0, true, 0, None, None)
+  let m = Metrics.new(200, 100, 400, 200, 1.5f32)
+  let motion = h.translate(Event.CursorMoved(90.0, 36.0), m, 17.0, false, false).expect_some("move")
+  expect.equal(motion.kind==InputKind.Move, true)
+  expect.equal((motion.x, motion.y), (120.0f32, 48.0f32))
+  let down = h.translate(Event.MouseInput(MouseButton.RIGHT, Action.Press, Mods { bits: 3 }), m, 18.0, true, true).expect_some("down")
+  expect.equal(down.kind==InputKind.Down && down.editing && down.maximized && down.custom_frame, true)
+  expect.equal((down.x, down.y, down.button), (120.0f32, 48.0f32, 1))
+  let wheel = h.translate(Event.Scroll(-1.0, 2.0), m, 19.0, true, true).expect_some("wheel")
+  expect.equal(wheel.ctrl && wheel.shift && !wheel.alt && !wheel.super_key, true)
+  expect.equal((wheel.dx, wheel.dy), (-1.0f32, 2.0f32))
+  let up = h.translate(Event.MouseInput(MouseButton.RIGHT, Action.Release, Mods.NONE), m, 20.0, false, true).expect_some("up")
+  expect.equal(up.kind==InputKind.Up && !up.ctrl && !up.shift, true)
+  let key = h.translate(Event.KeyInput(Key.F6, 0, Action.Repeat, Mods.ALT), m, 21.0, false, false).expect_some("key")
+  expect.equal(key.kind==InputKind.Repeat && key.alt && key.key==295 && key.time==21.0, true)
+}
+
+fn resize_count(count: mut Count, w: f32, h: f32, custom: Bool) -> Unit {
+  if custom && h==100.0f32 && (w==200.0f32 || w==250.0f32) {
+    count.n += 1
+  }
+}
+
+#[test("resize precedes layout and ignores repeated dimensions and suspended surfaces")]
+fn dimensions() -> Unit {
+  var h: Hooks[Count] = Hooks.new(0.0, 0.0, true, 0, None, Some(resize_count))
+  var model = Count { n: 0 }
+  expect.equal(h.dimensions(mut model, Metrics.new(200, 100, 400, 200, 2.0f32)), true)
+  expect.equal(h.dimensions(mut model, Metrics.new(200, 100, 200, 100, 1.0f32)), false)
+  expect.equal(h.dimensions(mut model, Metrics.new(200, 100, 0, 0, 1.0f32)), false)
+  expect.equal(h.dimensions(mut model, Metrics.new(250, 100, 500, 200, 2.0f32)), true)
+  expect.equal(model.n, 2)
+}
+
+#[test("periodic pumps use the earlier deadline and skip missed ticks without polling")]
+fn deadlines() -> Unit {
+  var h: Hooks[Count] = Hooks.new(0.0, 0.0, false, 30, None, None)
+  expect.equal(h.delay(60000.0, 0.0), 0.0)
+  expect.equal(h.tick(0.0), true)
+  expect.equal(h.delay(60000.0, 12.0), 18.0)
+  expect.equal(h.delay(4.0, 12.0), 4.0)
+  expect.equal(h.tick(29.0), false)
+  expect.equal(h.tick(30.0), true)
+  expect.equal(h.tick(540.0), true)
+  expect.equal(h.tick(540.0), false)
+  expect.equal(h.delay(60000.0, 540.0), 30.0)
+  var idle: Hooks[Count] = Hooks.new(0.0, 0.0, false, 0, None, None)
+  expect.equal(idle.delay(60000.0, 540.0), 60000.0)
+  expect.equal(idle.tick(540.0), true)
+}
+
+#[test("only an opted-in frame reserves the 8 EWMH resize directions")]
+fn directions() -> Unit {
+  let spec = WindowSpec.new("Default", 640, 480)
+  expect.equal(spec.custom_frame || spec.pump_ms!=0 || spec.images.len()!=0, false)
+  let result = Response.window(WindowAction.Drag)
+  expect.equal(result.consume && !result.rebuild && result.cursor == -1, true)
+  let xs = [0, 50, 99, 95, 98, 50, 1, 4]
+  let ys = [0, 4, 1, 40, 79, 75, 77, 40]
+  for i in 0..8 {
+    expect.equal(edge(xs[i].to_f64().to_f32(), ys[i].to_f64().to_f32(), 100.0f32, 80.0f32), i)
+  }
+  expect.equal(edge(5.0f32, 5.0f32, 100.0f32, 80.0f32), -1)
+  expect.equal(edge(100.0f32, 4.0f32, 100.0f32, 80.0f32), -1)
+  expect.equal(edge(-1.0f32, 4.0f32, 100.0f32, 80.0f32), -1)
+}
+
+#[test("application glyphs retain their image IDs beside the offset font pages")]
+fn icon_mask() -> Unit {
+  let font = DesktopFont { face: Typeface.system(), offset: 4 }
+  var scene = Scene.new(360, 120)
+  let rect = Rect.new(0.0f32, 0.0f32, 1.0f32, 1.0f32)
+  let color = Color.rgba(1.0f32, 1.0f32, 1.0f32, 1.0f32)
+  scene.glyph(4, rect, rect, color)
+  font.text(mut scene, "Glyph", 20, 40, 22, color)
+  expect.equal(scene.items.len()>1, true)
+  expect.equal(scene.items[0].texture, 4)
+  for i in 1..scene.items.len() {
+    expect.equal(scene.items[i].texture>=5, true)
+  }
 }

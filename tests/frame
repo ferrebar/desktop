@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Never send pointer events outside our private Xvfb server.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK I3SOCK HYPRLAND_INSTANCE_SIGNATURE
+unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS XAUTHORITY XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp"
+sandbox=$(mktemp -d "$TMPDIR/frame.XXXXXXXX")
+trap 'rm -rf "$sandbox"' EXIT
+export XDG_RUNTIME_DIR="$sandbox" HOME="$sandbox" XDG_SESSION_TYPE=x11
+export GIO_USE_VFS=local GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 GTK_USE_PORTAL=0
+timeout 45 dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' bash -euo pipefail <<'CHECK'
+run() {
+  FERRON_NATIVE_HANDLE_METRICS_PATH="$HOME/metrics" examples/frame/target/frame >"$HOME/frame.log" 2>&1 &
+  app=$!
+  id=$(timeout 12 xdotool search --sync --onlyvisible --all --pid "$app" --limit 1 --name '^Palette$')
+  sleep 1
+}
+finish() {
+  wait "$app" || { cat "$HOME/frame.log"; exit 1; }
+  cat "$HOME/frame.log"
+  ! grep -Eq 'Validation Error|VUID-' "$HOME/frame.log" || exit 1
+  grep -Fx live_handles=0 "$HOME/metrics"
+  rm "$HOME/metrics"
+}
+geometry() {
+  eval "$(xdotool getwindowgeometry --shell "$id")"
+  echo "$1 $X $Y ${WIDTH}x${HEIGHT}"
+}
+
+run
+xdotool windowfocus --sync "$id" key Escape
+finish
+grep -Eq '^custom=false .*ticks=[1-9][0-9]+ frames=[1-5] ' "$HOME/frame.log"
+
+openbox --sm-disable >"$HOME/wm.log" 2>&1 &
+wm=$!
+trap 'kill "$wm" 2>/dev/null || true' EXIT
+for i in {1..60}; do
+  xprop -root _NET_SUPPORTED | grep -q _NET_WM_MOVERESIZE && break
+  sleep 0.1
+done
+xprop -root _NET_SUPPORTED | grep -q _NET_WM_MOVERESIZE || { cat "$HOME/wm.log"; exit 1; }
+run
+geometry start
+xdotool mousemove --window "$id" 88 164 click 3 key F6
+# F6 over a focused editor must leave global shortcuts alone.
+xdotool mousemove --window "$id" 94 225 click 1 sleep 0.2 key F6
+sleep 0.25
+x0=$X
+y0=$Y
+xdotool mousemove --window "$id" 95 21 mousedown 1 sleep 0.1 mousemove_relative 9 0 sleep 0.2 mousemove_relative 70 60 sleep 0.2 mouseup 1
+sleep 0.3
+geometry moved
+((X>x0+30 && Y>y0+20))
+xdotool mousemove --window "$id" $((WIDTH-2)) $((HEIGHT-2)) mousedown 1 sleep 0.15 mousemove_relative 88 42 sleep 0.2 mouseup 1
+sleep 0.3
+geometry resized
+((WIDTH>520 && HEIGHT>360))
+xdotool mousemove --window "$id" 120 21 click --repeat 2 --delay 100 1
+sleep 0.5
+geometry maximized
+xprop -id "$id" _NET_WM_STATE | grep -q _NET_WM_STATE_MAXIMIZED_HORZ
+xdotool mousemove --window "$id" $((WIDTH-60)) 21 click 1
+sleep 0.5
+geometry restored
+((WIDTH<1000))
+xdotool mousemove --window "$id" $((WIDTH-100)) 21 click 1
+sleep 0.5
+xprop -id "$id" WM_STATE | grep Iconic
+xdotool windowactivate "$id"
+sleep 0.5
+geometry activated
+xdotool mousemove --window "$id" $((WIDTH-20)) 20 click 1
+finish
+grep -Eq '^custom=true .*menus=1 shortcuts=1 blur=[1-9]' "$HOME/frame.log"
+CHECK

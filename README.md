@@ -19,6 +19,7 @@ forwarders with the system development packages installed.
 ```sh
 (cd examples/counter && anvil run --release)
 (cd examples/mixer && anvil run --release)
+(cd examples/frame && anvil run --release)
 scripts/package
 ```
 
@@ -55,6 +56,68 @@ Start with the [counter](examples/counter/src/main.fer) or use
    It uses the same scene, text provider and painter and records into
    the game's command buffer.
 
+## App gestures and custom chrome
+
+The [Palette example](examples/frame/src/main.fer) combines a native
+window, three image swatches, an editor and two shortcuts. Right-click and
+press F6 to change the counters. F6 leaves the counters alone while
+editing the palette name.
+
+![Palette under Openbox](examples/frame/palette.png)
+
+```fer
+var spec = WindowSpec.new("Palette", 480, 340)
+spec.custom_frame = true
+spec.pump_ms = 30
+spec.images = [coral, honey, mint]
+let report = run_interactive(env, spec, model, render, update, Unit, Some(pump), input, resize)?
+```
+
+- `resize(mut model, width: f32, height: f32, custom_frame: Bool)`
+  runs before the first render and before layout when the logical size
+  changes. A zero-sized framebuffer suspends layout. The last argument
+  says whether to draw the window controls.
+- `input(mut model, event: InputEvent) -> Response` runs before widgets.
+  `Response.new(consume, rebuild)` lets you stop propagation and
+  refresh the model independently. Consuming a key press also skips the
+  associated character. Blur always resets capture and composition.
+- `event.kind` covers Move, Down, Up, Wheel, Press, Repeat, Release and
+  Blur. Coordinates `x, y` are logical units from the top left.
+  `dx, dy` are GLFW scroll offsets. `time` counts milliseconds since
+  launch. Keys and buttons use GLFW codes (left 0, right 1, middle 2).
+  Check `ctrl`, `shift`, `alt`, `super_key` and `editing` to avoid
+  taking over editor shortcuts.
+- Set `response.cursor` to override the widget cursor. Values are
+  −1 automatic, 0 arrow, 1 text, 2 pointer, 3 horizontal resize,
+  4 vertical resize, 5 grab, 6 grabbing, 7 NW–SE and 8 NE–SW.
+- With a positive `pump_ms`, the main thread calls the optional pump
+  on the first cycle and periodically thereafter. Missed intervals
+  coalesce. Return false to keep the window idle. Zero retains the
+  event-driven behavior of `run_with`. Both runners honor this setting.
+- `images` holds static RGBA textures in order, starting at ID 1.
+  `cx.image` and custom `scene.glyph` masks share those IDs. The text
+  provider reserves its own pages after them. Supply `spec.materials`
+  for consecutive custom shader IDs starting at 2. Material 1 is the
+  built-in meter. On each swapchain creation the host installs these
+  materials before calling the optional `install` callback.
+
+System decorations are the default. With `run_interactive` and
+`custom_frame = true`, check `event.custom_frame` before handling the
+header. On left down over its background return
+`Response.window(WindowAction.Drag)`. The host distinguishes a drag
+from a double click to toggle maximization. Return `Minimize`,
+`Maximize` (toggle) or `Close` over the corresponding controls.
+`event.maximized` reports the current state. While restored, the outer
+five logical units on all edges are reserved for native resizing.
+
+Custom chrome requires an X11 window manager advertising
+`_NET_WM_MOVERESIZE` and horizontal and vertical maximization. The window
+manager owns the gesture. On bare X11 and Wayland the host leaves
+decorations enabled and reports `custom_frame = false`. GLFW 3.4 does
+not expose the Wayland xdg_toplevel and input serial required to hand
+the gesture to the compositor. Keep the app header in both modes and
+hide its window controls in fallback mode.
+
 ## Platform boundary
 
 `desktop.run` owns one window and a swapchain. Each `Session` has its
@@ -87,6 +150,8 @@ anvil fmt --check
 anvil check --locked
 NO_AT_BRIDGE=1 GIO_USE_VFS=local anvil test --locked pkg
 (cd examples/mixer && anvil build --release --locked)
+(cd examples/frame && anvil build --release --locked)
+tests/frame  # requires Openbox and xprop
 tests/platform
 tests/assist
 tests/window
@@ -94,6 +159,9 @@ tests/wayland  # optional, requires Sway and swaymsg for a private 2× display
 tests/orca  # optional, requires Orca with English role labels
 ```
 
+The frame test uses a private Xvfb server, first without a window
+manager and then with Openbox. It checks idle timers, right-click, focus,
+keyboard routing, move, resize, maximize, restore, minimize and close.
 The window test checks composition, clipboard, undo/redo, resize, sound,
 idle frames and shutdown. The platform harness exercises the native
 bridge. The assist test changes the running mixer through AT-SPI. The

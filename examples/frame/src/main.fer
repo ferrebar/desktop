@@ -1,0 +1,141 @@
+// The app draws its own title text in either frame mode. Controls are
+// exposed only on a backend supporting native move and resize requests.
+use std.env.Env
+use std.image.{Pixel, Rgba}
+use desktop.{InputEvent, InputKind, WindowAction, Response, WindowSpec, Failure, run_interactive}
+use ui.style.{Style, Theme, Length}
+use ui.view.View
+
+type Message = | Rename(text: String)
+struct Model {
+  name: String,
+  width: f32,
+  height: f32,
+  custom: Bool,
+  ticks: Int,
+  menus: Int,
+  shortcuts: Int,
+  blurred: Int,
+}
+
+fn resize(model: mut Model, width: f32, height: f32, custom: Bool) -> Unit {
+  model.width = width
+  model.height = height
+  model.custom = custom
+}
+
+fn render(model: Model, cx: mut View[Message]) -> Unit {
+  let theme = Theme.dark()
+  let full = Length.Fraction(1.0f32)
+  cx.column("root", Style.new().fill().surface(theme.panel))
+  cx.row("bar", Style.new().w(full).height(40).surface(theme.control))
+  cx.label("Palette", Style.new().w(Length.Grow(1.0f32)).padding(15, 0).size(15).ink(theme.ink))
+  if model.custom {
+    for symbol in ["−", "□", "×"] {
+      cx.label(symbol, Style.new().width(40).height(40).padding(12, 0).size(19).ink(theme.ink))
+    }
+  }
+  cx.end()
+  cx.column("content", Style.new().w(full).pad(28).gap(16))
+  cx.label("Color study", Style.new().size(25).ink(theme.ink))
+  cx.row("swatches", Style.new().w(full).height(76).gap(10))
+  for id in 1..4 {
+    cx.image("paint{id}", id, Style.new().w(Length.Grow(1.0f32)).height(76).radius(10))
+  }
+  cx.end()
+  cx.field(
+    "name",
+    model.name,
+    48,
+    rename,
+    Style.new().w(full).height(42).pad(10).size(16).ink(theme.ink).surface(theme.control).radius(10)
+  )
+  cx.name("Palette name")
+  cx.label(
+    "Right clicks {model.menus}    ·    F6 presses {model.shortcuts}",
+    Style.new().size(14).ink(theme.ink)
+  )
+  cx.end()
+  cx.end()
+}
+
+fn rename(text: String) -> Message {
+  return Rename(text)
+}
+
+fn update(model: mut Model, message: Message) -> Unit {
+  match message {
+    Rename(text) => model.name = text
+  }
+}
+
+fn pump(context: Unit, model: mut Model) -> Bool {
+  model.ticks += 1
+  return false
+}
+
+fn input(model: mut Model, e: InputEvent) -> Response {
+  if e.kind==InputKind.Blur {
+    model.blurred += 1
+  }
+  if e.kind==InputKind.Press && e.key==295 && !e.editing {
+    model.shortcuts += 1
+    return Response.new(true, true)
+  }
+  if e.kind==InputKind.Down && e.button==1 {
+    model.menus += 1
+    return Response.new(true, true)
+  }
+  if e.custom_frame && e.y<40.0f32 {
+    let distance = model.width - e.x
+    if e.kind==InputKind.Move {
+      var result = Response.new(false, false)
+      result.cursor = if distance<=120.0f32 {
+        2
+      } else {
+        5
+      }
+      return result
+    }
+    if e.kind==InputKind.Down && e.button==0 {
+      if distance<=40.0f32 {
+        return Response.window(WindowAction.Close)
+      }
+      if distance<=80.0f32 {
+        return Response.window(WindowAction.Maximize)
+      }
+      if distance<=120.0f32 {
+        return Response.window(WindowAction.Minimize)
+      }
+      return Response.window(WindowAction.Drag)
+    }
+  }
+  return Response.new(false, false)
+}
+
+fn main(env: Env) -> Result[Unit, Failure] {
+  var spec = WindowSpec.new("Palette", 480, 340)
+  spec.custom_frame = true
+  spec.pump_ms = 30
+  spec.images = [
+    Rgba.new(1, 1, Pixel.rgb(255u8, 133u8, 117u8)),
+    Rgba.new(1, 1, Pixel.rgb(255u8, 206u8, 120u8)),
+    Rgba.new(1, 1, Pixel.rgb(95u8, 218u8, 193u8)),
+  ]
+  let model = Model {
+    name: "Harbor light",
+    width: 0.0f32,
+    height: 0.0f32,
+    custom: false,
+    ticks: 0,
+    menus: 0,
+    shortcuts: 0,
+    blurred: 0
+  }
+  let run = run_interactive(env, spec, model, render, update, Unit, Some(pump), input, resize)?
+  let m = run.model
+  env.console.print(
+    "custom={m.custom} size={m.width}x{m.height} ticks={m.ticks} frames={run.stats.frames} menus={m.menus} shortcuts={m.shortcuts} blur={m.blurred}"
+  )
+  return Ok(Unit)
+}

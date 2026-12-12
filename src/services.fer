@@ -7,6 +7,9 @@ use glfw.error.GlfwError
 opaque type Platform
 
 extern "C" {
+  fn ferrebar_custom_frame(p: Ptr[Platform]) -> i32
+  fn ferrebar_change_window(p: Ptr[Platform], operation: i32) -> Unit
+  fn ferrebar_maximized(p: Ptr[Platform]) -> i32
   fn ferrebar_window_hints() -> Unit
   fn ferrebar_access_data(p: Ptr[Platform]) -> Ptr[u8]
   fn ferrebar_mark_cursor(p: Ptr[Platform]) -> i32
@@ -90,6 +93,16 @@ impl Services {
   }
   pub fn scale(self) -> f32 {
     return ferrebar_scale(self.p)
+  }
+  /// Only remove system decorations if the compositor supports OS drags.
+  pub fn custom_frame(self) -> Bool {
+    return ferrebar_custom_frame(self.p)!=0i32
+  }
+  pub fn maximized(self) -> Bool {
+    return ferrebar_maximized(self.p)!=0i32
+  }
+  pub(pkg) fn change_window(self, operation: Int) -> Unit {
+    ferrebar_change_window(self.p, integer(operation))
   }
   pub fn cursor(self, kind: Int) -> Unit {
     ferrebar_cursor(self.p, integer(kind))

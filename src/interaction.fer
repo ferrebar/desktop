@@ -1,0 +1,343 @@
+// The application gets first refusal in logical coordinates. Preserve the
+// event's cursor position even when several actions arrive in a single poll.
+use glfw.input.{Action, Mods, MouseButton}
+use glfw.window.{Event, Window}
+use ui_glfw.Metrics
+use pkg.services.Services
+
+#[derive(Eq)]
+pub type InputKind = | Move | Down | Up | Wheel | Press | Repeat | Release | Blur
+
+#[derive(Eq)]
+pub type WindowAction = | NoneRequested | Drag | Minimize | Maximize | Close
+
+pub struct InputEvent {
+  pub kind: InputKind,
+  pub x: f32,
+  pub y: f32,
+  pub dx: f32,
+  pub dy: f32,
+  pub button: Int,
+  pub key: Int,
+  pub ctrl: Bool,
+  pub shift: Bool,
+  pub alt: Bool,
+  pub super_key: Bool,
+  pub custom_frame: Bool,
+  pub maximized: Bool,
+  pub editing: Bool,
+  pub time: f64,
+}
+
+pub struct Response {
+  pub consume: Bool,
+  pub rebuild: Bool,
+  pub cursor: Int,
+  pub action: WindowAction,
+}
+
+impl Response {
+  pub fn new(consume: Bool, rebuild: Bool) -> Response {
+    return Response { consume: consume, rebuild: rebuild, cursor: -1, action: WindowAction.NoneRequested }
+  }
+
+  pub fn window(action: WindowAction) -> Response {
+    var result = Response.new(true, false)
+    result.action = action
+    return result
+  }
+}
+
+// Direction numbers are the _NET_WM_MOVERESIZE protocol constants.
+pub(pkg) fn edge(x: f32, y: f32, w: f32, h: f32) -> Int {
+  if x<0.0f32 || y<0.0f32 || x>=w || y>=h {
+    return -1
+  }
+  let l = x<5.0f32
+  let t = y<5.0f32
+  let r = x>=w - 5.0f32
+  let b = y>=h - 5.0f32
+  if l && t {
+    return 0
+  }
+  if t && r {
+    return 2
+  }
+  if r && b {
+    return 4
+  }
+  if b && l {
+    return 6
+  }
+  if l {
+    return 7
+  }
+  if t {
+    return 1
+  }
+  if r {
+    return 3
+  }
+  if b {
+    return 5
+  }
+  return -1
+}
+
+fn edge_cursor(side: Int) -> Int {
+  return match side {
+    0 | 4 => 7
+    2 | 6 => 8
+    1 | 5 => 4
+    _ => 3
+  }
+}
+
+pub(pkg) struct Hooks[T] {
+  callback: Option[fn(mut T, InputEvent) -> Response],
+  resize: Option[fn(mut T, f32, f32, Bool) -> Unit],
+  pub(pkg) custom: Bool,
+  x: f64,
+  y: f64,
+  width: f32,
+  height: f32,
+  mods: Mods,
+  pressed: Bool,
+  pending: Bool,
+  click_x: f32,
+  click_y: f32,
+  click_time: f64,
+  suppress_text: Bool,
+  interval: Int,
+  deadline: f64,
+}
+
+impl[T] Hooks[T] {
+  pub(pkg) fn new(
+    x: f64,
+    y: f64,
+    custom: Bool,
+    interval: Int,
+    callback: Option[fn(mut T, InputEvent) -> Response],
+    resize: Option[fn(mut T, f32, f32, Bool) -> Unit]
+  ) -> Hooks[T] {
+    return Hooks {
+      callback: callback,
+      resize: resize,
+      custom: custom,
+      x: x,
+      y: y,
+      width: 0.0f32,
+      height: 0.0f32,
+      mods: Mods.NONE,
+      pressed: false,
+      pending: false,
+      click_x: 0.0f32,
+      click_y: 0.0f32,
+      click_time: -1000.0,
+      suppress_text: false,
+      interval: interval.max(0),
+      deadline: 0.0
+    }
+  }
+
+  pub(pkg) fn dimensions(mut self, model: mut T, m: Metrics) -> Bool {
+    let w = m.viewport.w / m.scale
+    let h = m.viewport.h / m.scale
+    if w<=0.0f32 || h<=0.0f32 || (w==self.width && h==self.height) {
+      return false
+    }
+    self.width = w
+    self.height = h
+    if let Some(resize) = self.resize {
+      resize(mut model, w, h, self.custom)
+      return true
+    }
+    return false
+  }
+
+  pub(pkg) fn delay(self, ui: f64, stamp: f64) -> f64 {
+    if self.interval==0 {
+      return ui
+    }
+    return ui.min((self.deadline - stamp).max(0.0))
+  }
+
+  pub(pkg) fn tick(mut self, stamp: f64) -> Bool {
+    if self.interval==0 {
+      return true
+    }
+    if stamp<self.deadline {
+      return false
+    }
+    self.deadline = stamp + self.interval.to_f64()
+    return true
+  }
+
+  fn event(self, kind: InputKind, m: Metrics, stamp: f64, editing: Bool, maximized: Bool) -> InputEvent {
+    return InputEvent {
+      kind: kind,
+      x: self.x.to_f32() * m.rx / m.scale,
+      y: self.y.to_f32() * m.ry / m.scale,
+      dx: 0.0f32,
+      dy: 0.0f32,
+      button: -1,
+      key: -1,
+      ctrl: self.mods.contains(Mods.CONTROL),
+      shift: self.mods.contains(Mods.SHIFT),
+      alt: self.mods.contains(Mods.ALT),
+      super_key: self.mods.contains(Mods.SUPER),
+      custom_frame: self.custom,
+      maximized: maximized,
+      editing: editing,
+      time: stamp
+    }
+  }
+
+  pub(pkg) fn translate(mut self, raw: Event, m: Metrics, stamp: f64, editing: Bool, maximized: Bool) -> Option[InputEvent] {
+    match raw {
+      Event.CursorMoved(x, y) => {
+        self.x = x
+        self.y = y
+        return Some(self.event(InputKind.Move, m, stamp, editing, maximized))
+      }
+      Event.Scroll(dx, dy) => {
+        var e = self.event(InputKind.Wheel, m, stamp, editing, maximized)
+        e.dx = dx.to_f32()
+        e.dy = dy.to_f32()
+        return Some(e)
+      }
+      Event.MouseInput(button, action, mods) => {
+        self.mods = mods
+        var e = self.event(
+          if action==Action.Release {
+            InputKind.Up
+          } else {
+            InputKind.Down
+          },
+          m,
+          stamp,
+          editing,
+          maximized
+        )
+        e.button = button.code
+        return Some(e)
+      }
+      Event.KeyInput(key, _, action, mods) => {
+        self.suppress_text = false
+        self.mods = mods
+        let kind = match action {
+          Press => InputKind.Press
+          Repeat => InputKind.Repeat
+          Release => InputKind.Release
+        }
+        var e = self.event(kind, m, stamp, editing, maximized)
+        e.key = key.code
+        return Some(e)
+      }
+      _ => return None
+    }
+  }
+
+  pub(pkg) fn blur(mut self, model: mut T, m: Metrics, stamp: f64, editing: Bool, os: Services, window: Window) -> Bool {
+    self.mods = Mods.NONE
+    self.pressed = false
+    self.pending = false
+    self.click_time = -1000.0
+    self.suppress_text = false
+    os.cursor(0)
+    if let Some(callback) = self.callback {
+      let response = callback(mut model, self.event(InputKind.Blur, m, stamp, editing, os.maximized()))
+      if response.action==WindowAction.Close {
+        window.set_should_close(true)
+      }
+      return response.rebuild
+    }
+    return false
+  }
+
+  pub(pkg) fn preview(
+    mut self,
+    model: mut T,
+    raw: Event,
+    m: Metrics,
+    stamp: f64,
+    editing: Bool,
+    os: Services,
+    window: Window
+  ) -> Response {
+    let pass = Response.new(false, false)
+    let callback = match self.callback {
+      None => return pass
+      Some(f) => f
+    }
+    if let Event.Text(_) = raw {
+      return Response.new(self.suppress_text, false)
+    }
+    let e = match self.translate(raw, m, stamp, editing, os.maximized()) {
+      None => return pass
+      Some(event) => event
+    }
+    let primary = e.button==MouseButton.LEFT.code
+    let side = if self.custom && !e.maximized {
+      edge(e.x, e.y, self.width, self.height)
+    } else {
+      -1
+    }
+    if primary && e.kind==InputKind.Down {
+      self.pending = false
+      if side>=0 {
+        self.pressed = false
+        os.change_window(side)
+        return Response.new(true, false)
+      }
+      self.pressed = true
+    }
+    if primary && e.kind==InputKind.Up {
+      self.pressed = false
+      if self.pending {
+        self.pending = false
+        return Response.new(true, false)
+      }
+    }
+    if e.kind==InputKind.Move && self.pending {
+      let dx = e.x - self.click_x
+      let dy = e.y - self.click_y
+      if dx * dx + dy * dy>=9.0f32 {
+        self.pending = false
+        self.pressed = false
+        self.click_time = -1000.0
+        os.change_window(8)
+      }
+      return Response.new(true, false)
+    }
+    var reply = callback(mut model, e)
+    if e.kind==InputKind.Move && side>=0 && !self.pressed {
+      reply.cursor = edge_cursor(side)
+    }
+    if e.kind==InputKind.Press || e.kind==InputKind.Repeat {
+      self.suppress_text = reply.consume
+    }
+    match reply.action {
+      Drag if self.custom && primary && e.kind==InputKind.Down => {
+        let dx = e.x - self.click_x
+        let dy = e.y - self.click_y
+        if stamp - self.click_time<=400.0 && dx * dx + dy * dy<=25.0f32 {
+          self.click_time = -1000.0
+          os.change_window(10)
+        } else {
+          self.pending = true
+          self.click_time = stamp
+          self.click_x = e.x
+          self.click_y = e.y
+        }
+      }
+      Minimize => os.change_window(9)
+      Maximize => os.change_window(10)
+      Close => window.set_should_close(true)
+      _ => {
+      }
+    }
+    return reply
+  }
+}

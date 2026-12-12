@@ -77,8 +77,6 @@ Platform *ferrebar_platform_open(uintptr_t ptr, const char *title) {
   p->refresh = glfwSetWindowRefreshCallback(w, refreshed);
   p->focus_callback = glfwSetWindowFocusCallback(w, focused);
   p->scale_callback = glfwSetWindowContentScaleCallback(w, scaled);
-  p->ibeam = glfwCreateStandardCursor(GLFW_IBEAM_CURSOR);
-  p->hand = glfwCreateStandardCursor(GLFW_POINTING_HAND_CURSOR);
   p->commit = g_strdup("");
   if (!g_get_prgname())
     g_set_prgname("ferrebar");
@@ -106,8 +104,9 @@ void ferrebar_platform_close(Platform *p) {
   glfwSetWindowFocusCallback(p->window, p->focus_callback);
   glfwSetWindowContentScaleCallback(p->window, p->scale_callback);
   glfwSetCursor(p->window, NULL);
-  glfwDestroyCursor(p->ibeam);
-  glfwDestroyCursor(p->hand);
+  for (unsigned i = 1; i < G_N_ELEMENTS(p->cursors); ++i)
+    if (p->cursors[i])
+      glfwDestroyCursor(p->cursors[i]);
   platforms = g_slist_remove(platforms, p);
   if (p->im) {
     g_signal_handlers_disconnect_by_data(p->im, p);
@@ -131,9 +130,6 @@ int ferrebar_platform_dirty(Platform *p) {
   int result = p->dirty;
   p->dirty = FALSE;
   return result;
-}
-void ferrebar_cursor(Platform *p, int kind) {
-  glfwSetCursor(p->window, kind == 1 ? p->ibeam : kind == 2 ? p->hand : NULL);
 }
 const char *ferrebar_clipboard(Platform *p) {
   return glfwGetClipboardString(p->window);
